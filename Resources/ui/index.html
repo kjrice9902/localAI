@@ -4642,14 +4642,19 @@ $("#search").addEventListener("input", function () {
   renderList();
 });
 $("#modalBg").addEventListener("mousedown", function (e) { if (e.target === e.currentTarget) closeSettings(); });
+// Show code / Hide code. While a reply is being written the block is redrawn many times a second, so the
+// button under the mouse is replaced before the mouse comes back up and a "click" never happens.
+// So it reacts when the button goes down; the click that may follow is ignored (keyboard clicks still work).
+function foldTarget(e) { return e.target.closest && (e.target.closest(".fold-code") || (e.target.closest(".code.folded .code-head") && !e.target.closest("button") && e.target.closest(".code-head"))); }
+function toggleFold(fd) {
+  var blk = fd.closest(".code"), nowFolded = blk.classList.toggle("folded");
+  codeOpen[blk.getAttribute("data-fk")] = !nowFolded;
+  var fb = blk.querySelector(".fold-code"); if (fb) fb.textContent = nowFolded ? "Show code" : "Hide code";
+}
+document.addEventListener("mousedown", function (e) { var fd = e.button === 0 && foldTarget(e); if (fd) { e.preventDefault(); toggleFold(fd); } });
 document.addEventListener("click", function (e) {
-  var fd = e.target.closest && (e.target.closest(".fold-code") || (e.target.closest(".code.folded .code-head") && !e.target.closest("button") && e.target.closest(".code-head")));
-  if (fd) {
-    var blk = fd.closest(".code"), nowFolded = blk.classList.toggle("folded");
-    codeOpen[blk.getAttribute("data-fk")] = !nowFolded;
-    var fb = blk.querySelector(".fold-code"); if (fb) fb.textContent = nowFolded ? "Show code" : "Hide code";
-    return;
-  }
+  var fd = foldTarget(e);
+  if (fd) { if (e.detail === 0) toggleFold(fd); return; }     // detail 0 = Enter or Space on the button
   var b = e.target.closest && e.target.closest(".copy-code");
   if (b) copyText(b.closest(".code").querySelector("code").textContent, b);
   var sv = e.target.closest && e.target.closest(".save-code");
