@@ -914,8 +914,16 @@ Q4_CTX = 49152                    # 48K: the most that fit in tests (64K ran out
 Q4_BYTES = 12_500_000_000         # what it holds in memory, for the heat meter and model list
 Q4_IDLE = 30 * 60                 # stopped after 30 minutes unused, like Ollama's keep-alive
 Q4_LOG = os.path.join(DATA_DIR, "qwen4.log")
+# Saved chat states, so returning to a long chat after Qwen 4 restarted doesn't re-read it all
+# (measured: 55 s -> 0.5 s for 17K tokens). Big files (~28 KB per token), so few and short-lived.
+# Private chats and one-off requests (titles, checks) are never saved.
+Q4_SLOTS = os.path.join(DATA_DIR, "qwen4-chats")
+Q4_SLOTS_KEEP_SECS = 2 * 86400
+Q4_SLOTS_MAX_BYTES = 5 << 30
+Q4_SLOT_MIN_TOKENS = 2000         # shorter chats are re-read in a few seconds anyway
 REAL_OLLAMA_URL = OLLAMA_URL      # the relay forwards here; OLLAMA_URL points at the relay once it runs
-_q4 = {"proc": None, "busy": 0, "last": 0.0, "exe_ok": {}}
+_q4 = {"proc": None, "busy": 0, "last": 0.0, "exe_ok": {}, "slot_key": None, "slot_save": False, "slot_tokens": 0}
+_q4_slot_lock = threading.Lock()
 _q4_lock = threading.Lock()       # start / stop, one at a time
 _q4_busy_lock = threading.Lock()
 
@@ -1009,6 +1017,8 @@ def _q4_clear_stale(exe):
 
 
 def q4_stop():
+    if q4_running():
+        q4_slot_save(timeout=30)                 # so coming back to this chat is instant
     with _q4_lock:
         p, _q4["proc"] = _q4["proc"], None
         if p is not None and p.poll() is None:
@@ -1024,8 +1034,10 @@ def q4_stop():
     forget_health()
 
 
-def q4_kill_now():
+def q4_kill_now(save=False):
     """On the way out: never leave a 12 GB engine running after this server is gone."""
+    if save and q4_running():
+        q4_slot_save(timeout=4)                  # quick try; the app is quitting
     p = _q4["proc"]
     if p is not None and p.poll() is None:
         try:
@@ -1054,12 +1066,16 @@ def q4_start():
             if _port_in_use(Q4_PORT):
                 raise RuntimeError("Another program is using port %d, so Qwen 4 can't start." % Q4_PORT)
         os.makedirs(SCRATCH_DIR, exist_ok=True)
+        os.makedirs(Q4_SLOTS, mode=0o700, exist_ok=True)
+        _q4.update(slot_key=None, slot_save=False, slot_tokens=0)       # a fresh engine holds no chat
         log = open(Q4_LOG, "ab")
         cmd = [exe, "--host", "127.0.0.1", "--port", str(Q4_PORT), "-m", Q4_MAIN,
                "--mmproj", Q4_MMPROJ, "--no-mmproj-offload",
                "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
                "-c", str(Q4_CTX), "--parallel", "1", "-ub", "256", "-b", "256",
-               "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja"]
+               "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja",
+               "--cache-ram", "1024",          # default 8 GB of old chats in memory is too much for 16 GB
+               "--slot-save-path", Q4_SLOTS]
         try:
             p = subprocess.Popen(cmd, cwd=Q4_DIR, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                  env={"HOME": SCRATCH_DIR, "TMPDIR": SCRATCH_DIR, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
@@ -1092,6 +1108,68 @@ def q4_start():
             if _state["warming"] == Q4_ID:
                 _state["warming"] = None
             forget_health()
+
+
+def _q4_slot_call(action, key, timeout):
+    req = urllib.request.Request("http://127.0.0.1:%d/slots/0?action=%s" % (Q4_PORT, action),
+                                 data=json.dumps({"filename": key + ".bin"}).encode("utf-8"), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status == 200
+
+
+def q4_slot_save(timeout=30):
+    """Save the chat the engine holds now, if it may be saved and is long enough to be worth it."""
+    with _q4_slot_lock:
+        key = _q4["slot_key"]
+        if not key or not _q4["slot_save"] or _q4["slot_tokens"] < Q4_SLOT_MIN_TOKENS or not q4_running():
+            return
+        try:
+            _q4_slot_call("save", key, timeout)
+        except Exception:
+            return
+    q4_slots_tidy()
+
+
+def q4_slots_tidy():
+    """Old ones go; the newest stay within the size cap."""
+    try:
+        files = []
+        for n in os.listdir(Q4_SLOTS):
+            f = os.path.join(Q4_SLOTS, n)
+            st = os.lstat(f)
+            if stat.S_ISREG(st.st_mode):
+                files.append((st.st_mtime, st.st_size, f))
+    except OSError:
+        return
+    files.sort(reverse=True)
+    total, now = 0, time.time()
+    for mtime, size, f in files:
+        total += size
+        if now - mtime > Q4_SLOTS_KEEP_SECS or total > Q4_SLOTS_MAX_BYTES:
+            _rm(f)
+
+
+def _q4_conv_key(body):
+    """Which chat this is: the system message and the first user message identify it."""
+    first = [m for m in body.get("messages", [])[:2]]
+    return hashlib.sha256(json.dumps(first, sort_keys=True).encode("utf-8")).hexdigest()[:32]
+
+
+def _q4_switch_slot(key, may_save):
+    """Before a request: if the engine holds a different chat, save that one and bring this one back."""
+    if key == _q4["slot_key"]:
+        _q4["slot_save"] = may_save
+        return
+    q4_slot_save()
+    with _q4_slot_lock:
+        _q4.update(slot_key=key, slot_save=may_save, slot_tokens=0)
+        if may_save and os.path.isfile(os.path.join(Q4_SLOTS, key + ".bin")):
+            try:
+                _q4_slot_call("restore", key, 120)
+                os.utime(os.path.join(Q4_SLOTS, key + ".bin"))
+            except Exception:
+                pass
 
 
 def _q4_idle_watch():
@@ -1131,6 +1209,7 @@ def _q4_body(j, stream):
 def _q4_done(usage, timings, reason, t0):
     t = timings or {}
     u = usage or {}
+    _q4["slot_tokens"] = int(t.get("cache_n") or 0) + int(t.get("prompt_n") or 0) + int(t.get("predicted_n") or 0)
     return {"model": Q4_ID, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "message": {"role": "assistant", "content": ""}, "done": True,
             "done_reason": "length" if reason == "length" else "stop",
@@ -1293,9 +1372,14 @@ class _RelayHandler(BaseHTTPRequestHandler):
         with _q4_busy_lock:
             _q4["busy"] += 1
         t0 = time.time()
+        body = _q4_body(j, stream)
+        try:
+            _q4_switch_slot(_q4_conv_key(body), j.get("localai_save") is True)
+        except Exception:
+            pass
         conn = http.client.HTTPConnection("127.0.0.1", Q4_PORT, timeout=900)
         try:
-            conn.request("POST", "/v1/chat/completions", body=json.dumps(_q4_body(j, stream)).encode("utf-8"),
+            conn.request("POST", "/v1/chat/completions", body=json.dumps(body).encode("utf-8"),
                          headers={"Content-Type": "application/json"})
             resp = self._wait(conn)
             if resp is None:
@@ -5484,6 +5568,8 @@ class Handler(BaseHTTPRequestHandler):
                 "think": think,
                 "options": model_options(settings, mid, safe_options(payload.get("options"))),
             }
+            if mid == Q4_ID and payload.get("private") is False:
+                upstream["localai_save"] = True          # Qwen 4 may keep this chat's state on disk (never for private chats)
             return self._stream_upstream("/api/chat", upstream, retry_without_think=think)
 
         if path == "/api/complete":
@@ -5613,7 +5699,7 @@ def main():
     port = SERVER_PORT
     start_relay()                                        # Qwen 4 + Ollama behind one address; see "Qwen 4"
     # The app stops this server with SIGTERM: take the Qwen 4 engine down with it.
-    signal.signal(signal.SIGTERM, lambda *_: (q4_kill_now(), os._exit(0)))
+    signal.signal(signal.SIGTERM, lambda *_: (q4_kill_now(save=True), os._exit(0)))
     threading.Thread(target=_q4_clear_stale_later, daemon=True).start()
     if os.environ.get("LOCALAI_SUPPORT_DIR"):          # started by the app, not by hand
         threading.Thread(target=_watch_parent, daemon=True).start()

@@ -907,6 +907,7 @@ window.__localaiEvent = function (ev) {
   if (ev.type === "runApproval" || ev.type === "allowApproval") { var af = approvals[ev.id]; if (af) { delete approvals[ev.id]; if (!ev.ok && typeof ev.why === "string") toast(ev.why.slice(0, 300), "err"); af(ev.ok && typeof ev.sig === "string" ? ev.sig : null); } return; }
   if (ev.type === "quickAsk") { quickAsk(ev.text); return; }
   if (ev.type === "askText") { askAbout(ev.text); return; }
+  if (ev.type === "thermal") { var th = ["nominal", "fair", "serious", "critical"].indexOf(ev.state) >= 0 ? ev.state : "nominal"; if (th !== heat.thermal) { heat.thermal = th; heatCheck(); } return; }
   if (ev.type === "loginItem") { if (S && !!S.open_at_login !== !!ev.on) { S.open_at_login = !!ev.on; pushSettings(); if ($("#modalBg").classList.contains("show")) renderSection(); } return; }
   if (ev.type === "folder") { var fw = folderWaiter; if (!fw || fw.for !== (ev["for"] === "watch" ? "watch" : "backup")) return; folderWaiter = null; if (typeof ev.path === "string" && ev.path) fw.fn(ev.path); return; }   // each answer goes only to the picker that asked
   if (ev.type === "speech") { if (ev.state === "end" && ev.id === speakingId) { speakingId = null; refreshSpeak(); renderRail(); voiceListenAgain(); } return; }
@@ -2546,7 +2547,8 @@ var FEATURES = [
     ["Delete old chats", "Erase chats you haven't touched in a set time.", "Settings, Privacy & storage", "privacy"],
     ["Backups", "One zip, or automatic backups to a folder with an optional password (AES-256).", "Settings, Privacy & storage", "privacy"],
     ["Storage and models", "See what takes space, clean up, download, update or delete models.", "Settings, Privacy & storage", "privacy"],
-    ["Heat meter", "Shows how hard the Mac is working, with Compact, New chat, Free RAM and Restart.", "Top bar"],
+    ["Heat meter and heat guard", "Shows how hard the Mac is working and how hot it is, with Compact, New chat, Free RAM and Restart. Warns you when your Mac gets hot and slows itself down, or when replies come much slower than usual.", "Top bar"],
+    ["Quick return to long chats", "Qwen 4 saves where a long chat left off, so coming back to it later answers in seconds instead of re-reading it. Kept 2 days, never for private chats.", "Automatic"],
     ["Free RAM", "Unload the model until the next message.", "Settings, Model", "model"],
     ["Updates", "Checks for a newer engine and new models only when you ask. Every download is checked before use.", "Settings, Updates", "updates"],
     ["Check my app", "Tests each part of the app with a harmless test.", "Settings, About", "about"]
@@ -4032,13 +4034,26 @@ function storageSection() {
 }
 
 /* ---------- heat meter: RAM, CPU and how full this chat is ---------- */
-var heat = { level: 0, busyIdle: 0, told: {}, last: null };
+var heat = { level: 0, busyIdle: 0, told: {}, last: null, thermal: "nominal", best: {} };
+// Heat guard, part 2: a reply much slower than this model's recent best usually means the Mac
+// is hot (a fanless MacBook Air slows itself down) or busy with something else.
+function heatSpeed(m) {
+  if (!m || !m.model || !m.stats || m.stats.gen < 150 || !(m.stats.tps > 0)) return;
+  var now = Date.now(), b = heat.best[m.model];
+  if (!b || now - b.at > 86400000 || m.stats.tps > b.tps) { heat.best[m.model] = { tps: m.stats.tps, at: now }; return; }
+  if (m.stats.tps < b.tps * 0.5 && !(heat.told.slow && now - heat.told.slow < 900000)) {
+    heat.told.slow = now;
+    toast("Replies are coming slower than usual (" + m.stats.tps.toFixed(0) + " instead of about " + b.tps.toFixed(0) + " words a second). Your Mac is probably hot or busy: a 10-minute break or closing other apps brings the speed back.", "err");
+  }
+}
 function heatCheck() {
   if (document.hidden || !S) return;
   api("GET", "/api/load", undefined, 8000).then(function (L) {
     heat.last = L;
     var reasons = [], ctxPct = cur && cur.messages.length ? Math.round(usedTokens(cur) / ctx() * 100) : 0;
     var appPct = L.total_mb ? L.app_mb / L.total_mb * 100 : 0, cpuPct = L.app_cpu / (L.cores || 1);
+    if (heat.thermal === "critical" || heat.thermal === "serious") reasons.push({ lvl: 2, key: "temp", tip: "Your Mac is hot, so it is slowing itself down and replies come slower. A 10-minute break, or closing other apps, brings the speed back." });
+    else if (heat.thermal === "fair") reasons.push({ lvl: 1, key: "temp", tip: "Your Mac is warming up. Long or back-to-back replies may get slower." });
     if (L.pressure === "critical") reasons.push({ lvl: 2, key: "ram", tip: "Your Mac is out of memory and is slowing down. Free RAM now, or restart Local AI." });
     else if (L.pressure === "warning") reasons.push({ lvl: 1, key: "ram", tip: "Your Mac is getting low on memory. Closing other apps or freeing RAM will keep replies fast." });
     if (appPct > 80) reasons.push({ lvl: 2, key: "app", tip: "Local AI is using most of your RAM. Start a new chat or lower the context window in Settings › Model." });
@@ -4066,6 +4081,7 @@ function renderHeatMenu() {
   var box = $("#heatMenu"), L = heat.last; box.innerHTML = "";
   if (!L) { box.textContent = "Checking…"; return; }
   function line(k, v) { var d = document.createElement("div"); d.className = "heat-line"; d.innerHTML = "<span></span><span></span>"; d.children[0].textContent = k; d.children[1].textContent = v; box.appendChild(d); }
+  line("Mac temperature", { nominal: "Normal", fair: "Warm", serious: "Hot: slowing down", critical: "Very hot: slowing down a lot" }[heat.thermal] || "Normal");
   line("Mac memory", L.pressure === "normal" ? "OK" : L.pressure === "warning" ? "Getting low" : "Out of memory");
   line("Local AI uses", fmtBytes(L.app_mb * 1048576) + " of " + fmtBytes(L.total_mb * 1048576) + " RAM");
   line("Swap (memory spilled to disk)", fmtBytes(L.swap_mb * 1048576));
@@ -4514,7 +4530,7 @@ function generate(t) {
     m.stage = ""; schedule();
     return fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: req, model: ACTIVE, think: !!S.think && am.thinking !== false,
+      body: JSON.stringify({ messages: req, model: ACTIVE, private: !!t.private, think: !!S.think && am.thinking !== false,
         agent: { auto: !!S.auto_run, mac: !!(t.mac && RUNNER.mac && NATIVE), net: !!t.net } }), signal: controller.signal
     });
   }).then(function (r) {
@@ -4562,6 +4578,7 @@ function generate(t) {
     if (final) {
       var secs = (performance.now() - t0) / 1000;
       m.stats = { prompt: final.prompt_eval_count || 0, gen: final.eval_count || 0, tps: final.eval_duration ? (final.eval_count || 0) / (final.eval_duration / 1e9) : 0, secs: secs };
+      try { heatSpeed(m); } catch (e) {}
       t.ctxTokens = (final.prompt_eval_count || 0) + (final.eval_count || 0); t.ctxMeasured = true;
     }
     if (!m.content && !m.error && !m.stopped) m.error = "The model returned an empty reply. Try again" + (S.num_predict > 0 ? ", or raise the max reply length." : ".");
@@ -4786,6 +4803,7 @@ $("#pullBtn").onclick = function () { pullModel(ACTIVE); };
 api("GET", "/api/settings").then(function (j) {
   S = j.settings; rememberSaved(S); if (j.runner) RUNNER = j.runner; setModels(j.models, j.active); H.ollamaUp = !!j.ollamaUp; if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
   if (NATIVE) native({ cmd: "loginState" });          // "Open at login" may have been changed in System Settings
+  if (NATIVE) native({ cmd: "thermal" });            // the Mac's heat level now; changes arrive as "thermal" events
   if (S.update_check === "weekly") api("GET", "/api/updates").then(function (u) {
     var l = (u && u.last) || {}, e = (u && u.engine) || {};
     if ((l.engine && l.engine.newer && e.installed !== l.engine.latest) || (l.models || []).length) toast("An update is waiting. See Settings, Updates.");

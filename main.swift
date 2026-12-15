@@ -370,7 +370,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     var frameDialogTimes: [Date] = []
 
     // MARK: launch
+    // macOS's own heat signal: it rises when the Mac starts slowing itself down to cool off.
+    func thermalName() -> String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        default: return "nominal"
+        }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self = self else { return }
+            self.emit(["type": "thermal", "state": self.thermalName()])
+        }
         migrateSupportDir()
         killLeftoverChildren()
         try? FileManager.default.createDirectory(at: supportDir.appendingPathComponent("models"),
@@ -1266,6 +1280,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             pickBackupFolder(watch: body["for"] as? String == "watch")
         case "loginItem":
             setLoginItem(body["on"] as? Bool ?? false)
+        case "thermal":
+            emit(["type": "thermal", "state": thermalName()])
         case "loginState":
             emit(["type": "loginItem", "on": loginItemOn()])
         case "quickAsk":
