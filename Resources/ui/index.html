@@ -509,6 +509,7 @@ details.think .tbody { padding: 0 14px 12px; font-size: .84em; color: var(--mute
 .feat-item small { color: var(--muted); font-size: 12px; }
 .feat-go { flex: none; }
 .feat-none { color: var(--muted); }
+.trash-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 10px; color: var(--muted); font-size: 13px; }
 .close-x { position: absolute; top: 14px; right: 14px; }
 .row { display: flex; align-items: center; gap: 20px; padding: 15px 0; border-top: 1px solid var(--border); }
 .row.stack { flex-direction: column; align-items: stretch; gap: 10px; }
@@ -4042,12 +4043,17 @@ function trashSection() {
         };
         box.appendChild(row);
       });
-      var all = document.createElement("button"); all.className = "btn danger"; all.textContent = "Erase all " + j.chats.length + " now";
+      // "Delete all" sits at the top of the list so it's easy to find; it still needs a second click.
+      var bar = document.createElement("div"); bar.className = "trash-bar";
+      bar.innerHTML = '<span></span><button class="btn danger"></button>';
+      bar.querySelector("span").textContent = j.chats.length + (j.chats.length === 1 ? " deleted chat" : " deleted chats");
+      var all = bar.querySelector("button"); all.textContent = "Delete all";
       all.onclick = function () {
-        if (!all.dataset.sure) { all.dataset.sure = 1; all.textContent = "Click again: this can't be undone"; return; }
-        api("POST", "/api/trash/delete", { all: true }).then(function (r) { toast("Erased " + r.removed + (r.removed === 1 ? " chat" : " chats")); load(); }).catch(function (e2) { toast(e2.message, "err"); });
+        if (!all.dataset.sure) { all.dataset.sure = 1; all.textContent = "Delete all " + j.chats.length + " for good? Click again"; setTimeout(function () { if (all.isConnected) { delete all.dataset.sure; all.textContent = "Delete all"; } }, 5000); return; }
+        all.disabled = true;
+        api("POST", "/api/trash/delete", { all: true }).then(function (r) { toast("Deleted " + r.removed + (r.removed === 1 ? " chat" : " chats") + " for good"); load(); }).catch(function (e2) { all.disabled = false; toast(e2.message, "err"); });
       };
-      box.appendChild(all);
+      box.insertBefore(bar, box.firstChild);
     }).catch(function (e) { box.textContent = "Couldn't check: " + e.message; });
   }
   load();
