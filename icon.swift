@@ -1,5 +1,5 @@
 // Local AI app icon generator. Created by Claude (Anthropic).
-// Draws the app's glowing gradient orb on a dark rounded square and writes a
+// Draws the app's clay four-point sparkle on a warm charcoal rounded square and writes a
 // 1024x1024 PNG:   swiftc icon.swift -o icongen && ./icongen icon_1024.png
 import AppKit
 
@@ -27,63 +27,39 @@ let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: 184, yRadius: 184)
 cg.saveGState()
 cg.setShadow(offset: CGSize(width: 0, height: -10), blur: 36,
              color: NSColor.black.withAlphaComponent(0.35).cgColor)
-c(0x10101c).setFill(); bgPath.fill()
+c(0x262624).setFill(); bgPath.fill()
 cg.restoreGState()
 
+// Warm charcoal, a touch lighter at the top (the app's "Calm" look).
 cg.saveGState()
 bgPath.addClip()
-NSGradient(colors: [c(0x1c1c32), c(0x08080f)])!.draw(in: bgRect, angle: -90)
-// Soft colour blobs, like the app's backdrop.
-let blobs: [(NSColor, NSPoint, CGFloat)] = [
-    (c(0x7c5cff, 0.42), NSPoint(x: 290, y: 740), 430),
-    (c(0x00c8ff, 0.36), NSPoint(x: 760, y: 280), 430),
-    (c(0xff5cc8, 0.26), NSPoint(x: 540, y: 560), 320),
-]
-for (col, pt, r) in blobs {
-    NSGradient(colors: [col, col.withAlphaComponent(0)])!
-        .draw(fromCenter: pt, radius: 0, toCenter: pt, radius: r, options: [])
-}
+NSGradient(colors: [c(0x34332f), c(0x1f1e1d)])!.draw(in: bgRect, angle: -90)
 cg.restoreGState()
+// A hairline inner edge so it reads on dark Docks too.
+c(0xffffff, 0.06).setStroke()
+let edge = NSBezierPath(roundedRect: bgRect.insetBy(dx: 1.5, dy: 1.5), xRadius: 182, yRadius: 182)
+edge.lineWidth = 3; edge.stroke()
 
-// The orb.
-let center = NSPoint(x: 512, y: 512)
-let R: CGFloat = 248
+// The sparkle: an original four-point mark (the same shape as the in-app logo),
+// drawn from a 24-unit design centered on the icon.
+let s: CGFloat = 25.5, ox: CGFloat = 512 - 12 * s, oy: CGFloat = 512 - 12 * s
+func P(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: ox + x * s, y: oy + y * s) }
+let star = NSBezierPath()
+star.move(to: P(12, 1.5))
+star.curve(to: P(22.5, 12), controlPoint1: P(12.7, 7.2), controlPoint2: P(16.8, 11.3))
+star.curve(to: P(12, 22.5), controlPoint1: P(16.8, 12.7), controlPoint2: P(12.7, 16.8))
+star.curve(to: P(1.5, 12), controlPoint1: P(11.3, 16.8), controlPoint2: P(7.2, 12.7))
+star.curve(to: P(12, 1.5), controlPoint1: P(7.2, 11.3), controlPoint2: P(11.3, 7.2))
+star.close()
+// a faint warm glow behind it
 cg.saveGState()
 bgPath.addClip()
-NSGradient(colors: [c(0x7c5cff, 0.6), c(0x00c8ff, 0.3), c(0x000000, 0)])!
-    .draw(fromCenter: center, radius: R * 0.85, toCenter: center, radius: R * 1.7, options: [])
+NSGradient(colors: [c(0xd97757, 0.22), c(0xd97757, 0)])!
+    .draw(fromCenter: NSPoint(x: 512, y: 512), radius: 0, toCenter: NSPoint(x: 512, y: 512), radius: 330, options: [])
 cg.restoreGState()
-
-let stops: [(CGFloat, NSColor)] = [(0, c(0x7c5cff)), (0.34, c(0xff5cc8)), (0.67, c(0x00c8ff)), (1, c(0x7c5cff))]
-func colorAt(_ t: CGFloat) -> NSColor {
-    for i in 0..<(stops.count - 1) {
-        let (t0, c0) = stops[i], (t1, c1) = stops[i + 1]
-        if t >= t0 && t <= t1 {
-            let f = (t - t0) / (t1 - t0)
-            return c0.blended(withFraction: f, of: c1) ?? c0
-        }
-    }
-    return stops[0].1
-}
 cg.saveGState()
-NSBezierPath(ovalIn: NSRect(x: center.x - R, y: center.y - R, width: 2 * R, height: 2 * R)).addClip()
-let n = 720
-for i in 0..<n {
-    let a0 = CGFloat(i) / CGFloat(n) * 360
-    let a1 = CGFloat(i + 2) / CGFloat(n) * 360
-    let p = NSBezierPath()
-    p.move(to: center)
-    p.appendArc(withCenter: center, radius: R + 4, startAngle: a0 + 90, endAngle: a1 + 90)
-    p.close()
-    colorAt(CGFloat(i) / CGFloat(n)).setFill()
-    p.fill()
-}
-// Highlight and rim shading give it depth.
-let hl = NSPoint(x: center.x - 85, y: center.y + 95)
-NSGradient(colors: [c(0xffffff, 0.95), c(0xffffff, 0.18), c(0xffffff, 0)])!
-    .draw(fromCenter: hl, radius: 0, toCenter: hl, radius: R * 0.98, options: [])
-NSGradient(colors: [c(0x000000, 0), c(0x000000, 0.28)])!
-    .draw(fromCenter: center, radius: R * 0.68, toCenter: center, radius: R, options: [])
+star.addClip()
+NSGradient(colors: [c(0xe8957a), c(0xc2603c)])!.draw(in: star.bounds, angle: -90)
 cg.restoreGState()
 
 NSGraphicsContext.restoreGraphicsState()
