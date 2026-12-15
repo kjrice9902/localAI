@@ -473,9 +473,11 @@ details.think .tbody { padding: 0 14px 12px; font-size: .84em; color: var(--mute
 .modal-bg.show { opacity: 1; pointer-events: auto; }
 .modal { width: min(860px, calc(100vw - 40px)); height: min(640px, calc(100vh - 60px)); display: flex; border-radius: 22px; overflow: hidden; background: var(--panel-solid); border: 1px solid var(--border2); box-shadow: var(--shadow); transform: translateY(14px) scale(.98); transition: transform .3s var(--ease); }
 .modal-bg.show .modal { transform: none; }
-.mnav { width: 200px; flex: none; padding: 18px 10px; border-right: 1px solid var(--border); background: var(--hover); display: flex; flex-direction: column; gap: 2px; }
-.mnav h2 { font-size: 17px; margin: 2px 10px 14px; }
-.mnav button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 9px 12px; border-radius: 10px; color: var(--muted); font-size: 13.5px; transition: background .15s, color .15s; }
+.mnav { width: 200px; flex: none; padding: 14px 10px; border-right: 1px solid var(--border); background: var(--hover); display: flex; flex-direction: column; gap: 2px; }
+.mnav h2 { font-size: 17px; margin: 2px 10px 10px; }
+.mnav { overflow-y: auto; }
+.mnav .mgroup { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); margin: 10px 12px 2px; }
+.mnav button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 5px 12px; border-radius: 9px; color: var(--muted); font-size: 13.5px; transition: background .15s, color .15s; }
 .mnav button:hover { background: var(--hover); color: var(--text); }
 .mnav button.on { background: var(--active); color: var(--text); font-weight: 600; }
 .mnav button .sw { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
@@ -646,7 +648,7 @@ input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.15); }
   .app:not(.collapsed) .main::after { content: ""; position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 20; }
   .thread, .composer-wrap { padding-left: 14px; padding-right: 14px; }
   .chips { grid-template-columns: 1fr; }
-  .mnav { width: 64px; } .mnav h2, .mnav button .tx { display: none; }
+  .mnav { width: 64px; } .mnav h2, .mnav button .tx, .mnav .mgroup { display: none; }
   .rng { width: 180px; }
   .pill { display: none; }
 }
@@ -2478,12 +2480,12 @@ var FEATURES = [
     ["Compare models", "The other model answers the same question; both show side by side and you keep the better one.", "Compare button under the last reply"],
     ["Prompt shortcuts", "Save prompts you reuse, then type / and the name to drop one in.", "Settings, Prompts", "prompts"],
     ["Switch chats during a reply", "Open other chats while an answer is still being written. The busy chat shows pulsing dots.", "Sidebar"],
-    ["Read aloud", "Hear any reply in your Mac's voice, or have every reply read out.", "Speaker under a reply; Settings, Chat", "chat"],
-    ["Dictation", "Talk instead of typing, recognized on this Mac.", "Mic button, or ⌘⇧M", "chat"],
+    ["Read aloud", "Hear any reply in your Mac's voice, or have every reply read out.", "Speaker under a reply; Settings, Voice & shortcuts", "voice"],
+    ["Dictation", "Talk instead of typing, recognized on this Mac.", "Mic button, or ⌘⇧M", "voice"],
     ["Talk mode", "Hands-free: speak, hear the answer, speak again. Esc stops.", "Talk button under the message box"],
-    ["Quick ask from anywhere", "Press Control-Option-A in any app for a small box that starts a new chat here.", "Settings, Chat", "chat"],
-    ["Ask Local AI on selected text", "Select text in any app, then the app menu, Services, Ask Local AI.", "Services menu", "chat"],
-    ["Open at login", "Starts Local AI when you log in.", "Settings, Chat", "chat"]
+    ["Quick ask from anywhere", "Press Control-Option-A in any app for a small box that starts a new chat here.", "Settings, Voice & shortcuts", "voice"],
+    ["Ask Local AI on selected text", "Select text in any app, then the app menu, Services, Ask Local AI.", "Services menu", "voice"],
+    ["Open at login", "Starts Local AI when you log in.", "Settings, Voice & shortcuts", "voice"]
   ] },
   { g: "Smarter answers", items: [
     ["Effort: Normal, Careful, Deep", "Careful re-reads the answer and fixes a mistake it can name. Deep also plans and works through steps first. Slower, more careful.", "Careful button under the message box; Settings, Smarter answers", "smart"],
@@ -2507,15 +2509,15 @@ var FEATURES = [
     ["Save pictures", "Save button, or right-click a picture, Save Picture…", "Under a picture"]
   ] },
   { g: "Apps and code", items: [
-    ["Small apps", "Ask for an app or web page; it opens in the Preview panel, sealed off from the internet and your files.", "Preview panel", "chat"],
+    ["Small apps", "Ask for an app or web page; it opens in the Preview panel, sealed off from the internet and your files.", "Preview panel", "code"],
     ["Artifacts button", "Brings back the apps and previews from this chat after the panel closes.", "Four-square button in the top bar"],
     ["Edits instead of rewrites", "Small changes to an app are applied as edits to the one saved version.", "Automatic"],
-    ["Auto-fix", "If an app shows an error when it opens, the model is told and tries again, up to 3 times.", "Settings, Chat", "chat"],
+    ["Auto-fix", "If an app shows an error when it opens, the model is told and tries again, up to 3 times.", "Settings, Code & apps", "code"],
     ["Build next step", "Big apps get a short plan; one click builds the next part.", "Under the reply"],
     ["My apps", "Every app the models made: open, rename, save as a file, delete.", "Settings, My apps", "apps"],
-    ["Fold code", "Code shows as a one-line bar you can open and close.", "Show code button; Settings, Chat", "chat"],
+    ["Fold code", "Code shows as a one-line bar you can open and close.", "Show code button; Settings, Code & apps", "code"],
     ["Run Python", "Python runs in a sealed box with no internet and no access to your files, with numpy, pandas and matplotlib for charts.", "Run button on a code block"],
-    ["Auto-run", "The model runs its own Python and uses the result, like a calculator.", "Auto-run button under the message box", "chat"],
+    ["Auto-run", "The model runs its own Python and uses the result, like a calculator.", "Auto-run button under the message box", "code"],
     ["Mac access", "Turn on Mac for a chat and the model can run commands on your real Mac. A window asks you before every one.", "Mac button under the message box", "mac"],
     ["No-asking list and run history", "Simple safe commands you trust can skip the window; every run is logged.", "Settings, Mac access", "mac"]
   ] },
@@ -2582,29 +2584,35 @@ function featuresSection() {
 }
 var SECTIONS = [
   { id: "features", label: "All features", lead: "Everything Local AI can do, in plain words, and where to find it. Click Open to jump to its settings.", items: [{ type: "features" }] },
-  { id: "appearance", label: "Appearance", lead: "Make it yours. Changes apply instantly.", items: [
+  { id: "appearance", group: "Look & feel", label: "Appearance", lead: "Make it yours. Changes apply instantly.", items: [
     { k: "theme", type: "seg", label: "Theme", opts: [["dark", "Dark"], ["light", "Light"], ["system", "System"]] },
     { k: "accent", type: "accent", label: "Color theme", desc: "The first four are multicolor (Rainbow, Tropical, Neon, Fiesta); the rest are single colors, and the last is Monochrome (no color at all). Hover a circle to see its name." },
     { k: "font_size", type: "range", label: "Font size", desc: "Text size for messages.", min: 12, max: 28, step: 1, fmt: function (v) { return v + " px"; } },
     { k: "code_font_size", type: "range", label: "Code font size", desc: "Text size inside code blocks.", min: 10, max: 24, step: 1, fmt: function (v) { return v + " px"; } }
   ] },
-  { id: "chat", label: "Chat", lead: "How conversations look and behave.", items: [
-    { k: "density", type: "seg", label: "Transcript view", desc: "Compact fits more on screen.", opts: [["compact", "Compact"], ["comfortable", "Comfortable"]] },
-    { k: "fold_thinking", type: "toggle", label: "Fold thinking", desc: "Collapse the model's reasoning under a “Thought for …” line. Click it to expand." },
-    { k: "fold_code", type: "toggle", label: "Fold code", desc: "Show code in replies as a one-line bar (language and number of lines) instead of the whole thing. Click Show code to open a block, Hide code to close it again." },
-    { k: "usage", type: "seg", label: "Performance & usage", desc: "Token counts and speed under each reply.", opts: [["off", "Off"], ["compact", "Compact"], ["full", "Full"]] },
-    { k: "send_key", type: "seg", label: "Send with", opts: [["enter", "Enter"], ["cmd-enter", "⌘ Enter"]] },
-    { k: "auto_preview", type: "toggle", label: "Open apps automatically", desc: "When a reply contains a finished app or web page, the Preview panel opens by itself. Off means you click Preview on the code block." },
-    { k: "auto_run", type: "toggle", label: "Run code by itself", desc: "Python the model writes runs as soon as its reply ends, in a sealed box with no internet and no access to your files, and the model gets the output so it can keep working. Same as the Auto-run button under the message box." },
-    { k: "auto_fix", type: "toggle", label: "Fix app errors by itself", desc: "When an app in the preview shows an error right after it opens, or an edit doesn't fit, the app tells the model and it tries again, up to 3 times." },
+  { id: "rail", label: "Plugin rail", lead: "Reorder the plugin icons in the sidebar panel list and give each one a color. Choices are saved in the app.", items: [{ type: "rail" }] },
+  { id: "chat", group: "Chatting", label: "Chat", lead: "How conversations look and how you send messages.", items: [
     { k: "style", type: "seg", label: "Answer style", desc: "How the models write their answers in every chat.", opts: [["normal", "Normal"], ["short", "Short"], ["detailed", "Detailed"], ["blunt", "Blunt"]] },
-    { k: "run_seconds", type: "select", label: "Time limit for running code", desc: "A program or command is stopped after this long.", opts: [[30, "30 seconds"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]] },
-    { k: "speak_replies", type: "toggle", label: "Read replies aloud", desc: "Every reply is read out loud with your Mac's voice when it finishes. Each reply also has a speaker button. Pick the voice in System Settings › Accessibility › Spoken Content." },
-    { k: "quick_ask", type: "toggle", label: "Quick ask from anywhere", desc: "While Local AI is open, press Control-Option-A in any app to get a small box. Type a question, press Return, and it starts a new chat here." },
-    { k: "open_at_login", type: "toggle", label: "Open at login", desc: "Starts Local AI when you log in to this Mac, so it is always ready. You can also turn this off in System Settings, General, Login Items." },
-    { k: "voice_auto_send", type: "toggle", label: "Send after dictation", desc: "When you stop talking, the message sends itself. Off means it waits in the box so you can check it first. The mic button and ⌘⇧M start dictation; it is recognized on this Mac by Apple's speech engine." }
+    { k: "density", type: "seg", label: "Transcript view", desc: "Compact fits more on screen.", opts: [["compact", "Compact"], ["comfortable", "Comfortable"]] },
+    { k: "send_key", type: "seg", label: "Send with", opts: [["enter", "Enter"], ["cmd-enter", "⌘ Enter"]] },
+    { k: "fold_thinking", type: "toggle", label: "Fold thinking", desc: "Collapse the model's reasoning under a “Thought for …” line. Click it to expand." },
+    { k: "usage", type: "seg", label: "Performance & usage", desc: "Token counts and speed under each reply.", opts: [["off", "Off"], ["compact", "Compact"], ["full", "Full"]] }
   ] },
-  { id: "model", label: "Model", lead: "Which model answers, and how. Only one is in RAM at a time.", items: [
+  { id: "voice", label: "Voice & shortcuts", lead: "Talking to Local AI, hearing its answers, and reaching it from anywhere on your Mac.", items: [
+    { k: "speak_replies", type: "toggle", label: "Read replies aloud", desc: "Every reply is read out loud with your Mac's voice when it finishes. Each reply also has a speaker button. Pick the voice in System Settings › Accessibility › Spoken Content." },
+    { k: "voice_auto_send", type: "toggle", label: "Send after dictation", desc: "When you stop talking, the message sends itself. Off means it waits in the box so you can check it first. The mic button and ⌘⇧M start dictation; it is recognized on this Mac by Apple's speech engine." },
+    { k: "quick_ask", type: "toggle", label: "Quick ask from anywhere", desc: "While Local AI is open, press Control-Option-A in any app to get a small box. Type a question, press Return, and it starts a new chat here." },
+    { k: "open_at_login", type: "toggle", label: "Open at login", desc: "Starts Local AI when you log in to this Mac, so it is always ready. You can also turn this off in System Settings, General, Login Items." }
+  ] },
+  { id: "prompts", label: "Prompts", lead: "Saved prompts you reuse. Type / in the message box, then the name, and press Enter to drop the prompt in.", items: [{ type: "prompts" }] },
+  { id: "memory", label: "Memory", lead: "Keeps long threads going without running out of room.", items: [
+    { k: "autocompact_pct", type: "range", label: "Auto-compact", desc: "When a thread fills this much of the context window, older messages are folded into a summary the model keeps reading. Applies to every thread and model. You can still scroll back and see everything.", min: 20, max: 95, step: 5, fmt: function (v) { return v + "% · " + fmtK(ctx() * v / 100); } },
+    { k: "memory_on", type: "toggle", label: "Remember things across chats", desc: "Turns saved memories on or off (custom instructions always stay on). Add memories below, click the bookmark under any of your messages, or start a message with “Remember that…”." },
+    { k: "system_prompt", type: "textarea", label: "Custom instructions", desc: "Rules the model always follows, in every chat and with every model: how to answer (length, tone, plain words, format) and anything it must always keep in mind. Sent first, before everything else. Up to 20,000 characters." },
+    { type: "memories" },
+    { type: "button", label: "Compact this thread now", desc: "Fold everything except the last exchange into memory.", btn: "Compact now", action: function () { if (streaming || compacting || switching) return toast(busyMsg()); if (cur && cur.messages.length > 2) compact(cur, true); else toast("Nothing to compact yet"); } }
+  ] },
+  { id: "model", group: "Models", label: "Model", lead: "Which model answers, and how. Only one is in RAM at a time.", items: [
     { type: "model", label: "Model", desc: "Auto picks Qwen for everyday chat and Gemma for code, one message at a time. The app always opens in Auto. Switching unloads the other model from RAM. Also in the top bar, or ⌘1 / ⌘2 to pick one yourself." },
     { type: "ctx", label: "Context window", desc: "How much of the conversation the model can see at once." },
     { k: "think", type: "toggle", label: "Reasoning", desc: "The model thinks before answering. Better on hard problems, but adds roughly 30 seconds to 2 minutes per reply. Always off when the app opens; turn it on here or with the Think button." },
@@ -2614,35 +2622,33 @@ var SECTIONS = [
     { k: "num_predict", type: "select", label: "Max reply length", opts: [[0, "No limit"], [1024, "1K tokens"], [2048, "2K tokens"], [4096, "4K tokens"], [8192, "8K tokens"]] },
     { type: "button", label: "Free RAM now", desc: "Unload the model from RAM until the next message. Handy before opening something heavy.", btn: "Unload", action: unloadNow }
   ] },
-  { id: "memory", label: "Memory", lead: "Keeps long threads going without running out of room.", items: [
-    { k: "autocompact_pct", type: "range", label: "Auto-compact", desc: "When a thread fills this much of the context window, older messages are folded into a summary the model keeps reading. Applies to every thread and model. You can still scroll back and see everything.", min: 20, max: 95, step: 5, fmt: function (v) { return v + "% · " + fmtK(ctx() * v / 100); } },
-    { k: "memory_on", type: "toggle", label: "Remember things across chats", desc: "Turns saved memories on or off (custom instructions always stay on). Add memories below, click the bookmark under any of your messages, or start a message with “Remember that…”." },
-    { k: "system_prompt", type: "textarea", label: "Custom instructions", desc: "Rules the model always follows, in every chat and with every model: how to answer (length, tone, plain words, format) and anything it must always keep in mind. Sent first, before everything else. Up to 20,000 characters." },
-    { type: "memories" },
-    { type: "button", label: "Compact this thread now", desc: "Fold everything except the last exchange into memory.", btn: "Compact now", action: function () { if (streaming || compacting || switching) return toast(busyMsg()); if (cur && cur.messages.length > 2) compact(cur, true); else toast("Nothing to compact yet"); } }
-  ] },
-  { id: "prompts", label: "Prompts", lead: "Saved prompts you reuse. Type / in the message box, then the name, and press Enter to drop the prompt in.", items: [{ type: "prompts" }] },
   { id: "smart", label: "Smarter answers", lead: "Ways to get more careful answers out of the same two models. Each one trades some speed for accuracy.", items: [
     { k: "effort", type: "seg", label: "Effort", desc: "Normal answers right away. Careful: the model re-reads its answer and fixes mistakes (about twice as slow). Deep: it also plans and works through steps first (three to five times as slow). The Careful button under the message box changes this too.", opts: [["normal", "Normal"], ["careful", "Careful"], ["deep", "Deep"]] },
     { k: "show_unsure", type: "toggle", label: "Say when it isn't sure", desc: "The model rates how sure it is of each answer. When it isn't, a “Not sure” note shows under the answer with a button to look it up on the web. Small models misjudge this sometimes, so treat it as a hint." },
     { k: "smart_search", type: "toggle", label: "Search long documents by meaning", desc: "For a document too long to read whole, the model first lists other words for your question (a few seconds), so parts that say the same thing in different words are found too." },
     { type: "watch" }
   ] },
-  { id: "updates", label: "Updates", lead: "Nothing is checked or downloaded unless you ask. Checking contacts GitHub and sends nothing about you or your chats.", items: [
-    { k: "update_check", type: "seg", label: "Look for updates", desc: "Every week only looks and tells you on this page. It never installs anything by itself.", opts: [["off", "Only when I click"], ["weekly", "Every week"]] },
-    { type: "updates" }
+  { id: "code", group: "Apps & code", label: "Code & apps", lead: "What happens when the models write code or build an app.", items: [
+    { k: "fold_code", type: "toggle", label: "Fold code", desc: "Show code in replies as a one-line bar (language and number of lines) instead of the whole thing. Click Show code to open a block, Hide code to close it again." },
+    { k: "auto_preview", type: "toggle", label: "Open apps automatically", desc: "When a reply contains a finished app or web page, the Preview panel opens by itself. Off means you click Preview on the code block." },
+    { k: "auto_run", type: "toggle", label: "Run code by itself", desc: "Python the model writes runs as soon as its reply ends, in a sealed box with no internet and no access to your files, and the model gets the output so it can keep working. Same as the Auto-run button under the message box." },
+    { k: "auto_fix", type: "toggle", label: "Fix app errors by itself", desc: "When an app in the preview shows an error right after it opens, or an edit doesn't fit, the app tells the model and it tries again, up to 3 times." },
+    { k: "run_seconds", type: "select", label: "Time limit for running code", desc: "A program or command is stopped after this long.", opts: [[30, "30 seconds"], [120, "2 minutes"], [300, "5 minutes"], [600, "10 minutes"]] }
   ] },
-  { id: "privacy", label: "Privacy & storage", lead: "Lock the app, clean up old chats, and back everything up.", items: [
+  { id: "apps", label: "My apps", lead: "Every app the models have made for you. Open one to run it again, save it as a file, or remove it.", items: [{ type: "apps" }] },
+  { id: "projects", label: "Projects", lead: "Folders for chats. Each project can have its own instructions that the model follows in every chat inside it.", items: [{ type: "projects" }] },
+  { id: "mac", label: "Mac access", lead: "What the models may run on your Mac when you turn on Mac under the message box. Everything asks first unless you put it on the list below.", items: [{ type: "macaccess" }] },
+  { id: "privacy", group: "Privacy & system", label: "Privacy & storage", lead: "Lock the app, clean up old chats, and back everything up.", items: [
     { k: "lock_on_open", type: "toggle", label: "Lock when the app opens", desc: "Asks for Touch ID or your Mac password before showing any chats. Starts the next time you open Local AI." },
     { k: "auto_delete_days", type: "select", label: "Delete old chats", desc: "Chats you haven't touched in this long are deleted for good, with their attachments. Checked every hour.", opts: [[0, "Never"], [7, "After 1 week"], [30, "After 1 month"], [90, "After 3 months"], [180, "After 6 months"], [365, "After 1 year"]] },
     { type: "trash" },
     { type: "backup" },
     { type: "storage" }
   ] },
-  { id: "apps", label: "My apps", lead: "Every app the models have made for you. Open one to run it again, save it as a file, or remove it.", items: [{ type: "apps" }] },
-  { id: "projects", label: "Projects", lead: "Folders for chats. Each project can have its own instructions that the model follows in every chat inside it.", items: [{ type: "projects" }] },
-  { id: "mac", label: "Mac access", lead: "What the models may run on your Mac when you turn on Mac under the message box. Everything asks first unless you put it on the list below.", items: [{ type: "macaccess" }] },
-  { id: "rail", label: "Plugin rail", lead: "Reorder the plugin icons in the sidebar panel list and give each one a color. Choices are saved in the app.", items: [{ type: "rail" }] },
+  { id: "updates", label: "Updates", lead: "Nothing is checked or downloaded unless you ask. Checking contacts GitHub and sends nothing about you or your chats.", items: [
+    { k: "update_check", type: "seg", label: "Look for updates", desc: "Every week only looks and tells you on this page. It never installs anything by itself.", opts: [["off", "Only when I click"], ["weekly", "Every week"]] },
+    { type: "updates" }
+  ] },
   { id: "about", label: "About", lead: "Everything stays on this Mac.", items: [{ type: "about" }] }
 ];
 var tab = "appearance";
@@ -2652,6 +2658,7 @@ function openSettings(which) {
   var nav = $("#mnav");
   nav.innerHTML = "<h2>Settings</h2>";
   SECTIONS.forEach(function (sec) {
+    if (sec.group) { var g = document.createElement("div"); g.className = "mgroup"; g.textContent = sec.group; nav.appendChild(g); }
     var b = document.createElement("button");
     b.innerHTML = '<i class="sw"></i><span class="tx">' + sec.label + "</span>";
     b.className = sec.id === tab ? "on" : "";

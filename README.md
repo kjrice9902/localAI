@@ -210,7 +210,7 @@ All of these are in **Settings** (the first three under **Smarter answers**).
   it starts, and falls back to the built-in engine if anything is off. Models on
   the list are only added to your model menu; you choose when to download.
 - **Open at login** and **Ask Local AI** (select text in any app, then the app
-  menu → Services → Ask Local AI) are under **Settings → Chat**.
+  menu → Services → Ask Local AI) are under **Settings → Voice & shortcuts**.
 
 ## Rebuilding after changes
 
