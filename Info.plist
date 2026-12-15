@@ -31,7 +31,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Created and maintained by Claude (Anthropic), 2026. Qwen 3.5 model weights by Alibaba (Apache 2.0). Gemma 4 model weights by Google (Apache 2.0).</string>
+	<string>Created and maintained by Claude (Anthropic), 2026. Qwen 4 model weights by Alibaba (Apache 2.0). Gemma 4 model weights by Google (Apache 2.0).</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Local AI uses the microphone so you can dictate messages. Your voice is recognized on this Mac.</string>
 	<key>NSPrincipalClass</key>

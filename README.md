@@ -7,14 +7,14 @@ message to the search service) and a chat where you turn on the Internet chip.
 
 Created and maintained by Claude (Anthropic's AI), November 2026.
 
-> **This repo holds the source code only.** The AI models (about 26 GB) and your
+> **This repo holds the source code only.** The AI models (about 30 GB) and your
 > own chats and settings are not here. GitHub can't hold files that big, and your
 > chats are private. The sections below say how to get each one.
 
 ## What you need
 
 - A Mac with Apple Silicon (M1 or newer), macOS 13 or later. 16 GB of RAM is enough.
-- About 30 GB of free disk space for the models.
+- About 35 GB of free disk space for the models.
 - Xcode Command Line Tools, for `swiftc` and `/usr/bin/python3`: run `xcode-select --install`.
 - For pictures and the code sandbox only: Python 3.13 from [python.org](https://www.python.org/downloads/macos/)
   (the signed installer, which puts it in `/Library/Frameworks`).
@@ -50,17 +50,15 @@ tar -xzf ~/Downloads/ollama-darwin.tgz -C "/Applications/Local AI.app/Contents/R
 3. Check that `/Applications/Local AI.app/Contents/Resources/bin/ollama` now exists,
    then run `./build.sh` again so the app is re-signed with Ollama inside.
 
-## 3. Get the chat models (about 15 GB)
+## 3. Get the chat models (about 30 GB)
 
-| Model | Maker (license) | Ollama tag | Download |
+| Model | Maker (license) | Runs in | Download |
 |---|---|---|---|
-| Qwen 3.5 9B | Alibaba (Apache 2.0) | `qwen3.5:9b` | 7.6 GB |
-| Gemma 4 12B, MLX build | Google (Apache 2.0) | `gemma4:12b-mlx` | 7.7 GB |
+| Qwen 4 35B-A3B, Unsloth 2-bit `UD-IQ2_XXS` | Alibaba (Apache 2.0) | its own llama.cpp engine | 22.6 GB |
+| Gemma 4 12B, MLX build | Google (Apache 2.0) | Ollama (`gemma4:12b-mlx`) | 7.7 GB |
 
-**Easiest:** open Local AI. If a model is missing, a banner offers to download it.
-Click **Download**.
-
-**Or from Terminal:** quit the app first, then run:
+**Gemma 4.** Open Local AI; if the model is missing, a banner offers to download it.
+Or from Terminal (quit the app first):
 
 ```bash
 export OLLAMA_HOST=127.0.0.1:11435
@@ -68,13 +66,36 @@ export OLLAMA_MODELS="$HOME/Library/Application Support/LocalAI/models"
 OLLAMA="/Applications/Local AI.app/Contents/Resources/bin/ollama"
 "$OLLAMA" serve &
 sleep 3
-"$OLLAMA" pull qwen3.5:9b
 "$OLLAMA" pull gemma4:12b-mlx
 kill %1
 ```
 
-Use MLX builds only. The Ollama inside the app has only the MLX runner, so GGUF
-builds fail with "llama-server binary not found".
+Use MLX builds only for Ollama models. The Ollama inside the app has only the MLX
+runner, so GGUF builds fail with "llama-server binary not found".
+
+**Qwen 4.** It only fits a 16 GB Mac as Unsloth's 2-bit GGUF, run with settings
+Ollama can't set (its 11 GB word table is read from the SSD on demand). So it runs
+in the llama.cpp server that ships inside **Ollama 0.40.22 or newer**: install that
+engine first in **Settings → Updates** (the engine built into the app has no
+llama.cpp server, and without it the app answers with Gemma instead). Then download
+the three files, pinned to the exact revision, and check them:
+
+```bash
+Q="$HOME/Library/Application Support/LocalAI/gguf/qwen4-35b-a3b-iq2xxs"
+mkdir -p "$Q"
+B="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+curl -fL -o "$Q/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf" "$B/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf"
+curl -fL -o "$Q/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf" "$B/UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf"
+curl -fL -o "$Q/mmproj-F16.gguf" "$B/mmproj-F16.gguf"
+cp setup/qwen4/{REVISION,SHA256SUMS} "$Q/"
+(cd "$Q" && shasum -a 256 -c SHA256SUMS)
+```
+
+What to expect on a 16 GB Mac (measured Dec 2026 on a MacBook Air): about 34
+tokens/sec when cool, a 48K-token chat window at most (64K runs out of graphics
+memory), photos understood (the picture reader runs on the main processor), no audio
+(Gemma listens). Only one model is ever in memory: starting Qwen 4 unloads Gemma and
+the other way round. Its log is `qwen4.log` in the data folder.
 
 ## 4. Get the picture models (optional, about 11 GB)
 
@@ -133,7 +154,8 @@ Everything the app creates is stored on your Mac, never in this repo:
   threads/          your chats (one .json file each)
   images/ docs/ audio/   pictures, documents and clips you added
   trash/            chats you deleted (kept 30 days, then erased)
-  models/           chat models (step 3)
+  models/           Ollama models: Gemma (step 3)
+  gguf/             Qwen 4's files (step 3)
   imagegen/         picture models + their Python (step 4)
   pyenv/            code sandbox libraries (step 5)
   watch/            cleaned text of the documents in your watched folder (rebuilt from the folder)
@@ -157,7 +179,7 @@ The `Library` folder is hidden. In Finder, press **Cmd+Shift+G** and paste
   be recovered.
 - **Or copy the whole folder:** quit the app, copy
   `~/Library/Application Support/LocalAI` to a drive, and put it back at exactly
-  the same path on the other Mac. That includes the models (about 26 GB). The
+  the same path on the other Mac. That includes the models (about 30 GB). The
   `imagegen/venv` and `pyenv` environments only work if the other Mac has the
   same macOS username and Python 3.13. If not, redo steps 4 and 5.
 

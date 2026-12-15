@@ -1581,7 +1581,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc func showAbout(_ s: Any?) {
         let text = "Created and maintained by Claude, Anthropic's AI.\n" +
-            "Qwen 3.5 weights by Alibaba (Apache 2.0). Gemma 4 weights by Google (Apache 2.0).\n" +
+            "Qwen 4 weights by Alibaba (Apache 2.0). Gemma 4 weights by Google (Apache 2.0).\n" +
             "Runs entirely on this Mac. Nothing leaves it."
         let credits = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 11.5),

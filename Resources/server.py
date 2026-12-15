@@ -7,6 +7,7 @@ Serves the chat UI, stores settings + threads on disk, and proxies chat
 requests to the bundled Ollama server. Several models can be installed, but
 only one is ever loaded in memory at a time. Nothing leaves 127.0.0.1.
 """
+import atexit
 import http.client
 import json
 import math
@@ -23,6 +24,7 @@ import stat
 import struct
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -324,9 +326,10 @@ KEEP_ALIVE = os.environ.get("OLLAMA_KEEP_ALIVE", "30m")
 # The models this app offers. Add one here and it shows up in the picker.
 # rec_ctx = the biggest context window that is comfortable on 16 GB of RAM.
 MODELS = [
-    {"id": "qwen3.5:9b", "label": "Qwen 3.5 9B", "short": "Qwen", "maker": "Alibaba",
+    # Qwen 4 runs in its own llama.cpp engine (see "Qwen 4" below): Unsloth's 2-bit build, 48K window at most.
+    {"id": "qwen4:35b-a3b", "label": "Qwen 4 35B-A3B", "short": "Qwen", "maker": "Alibaba",
      "blurb": "Best for everyday questions and writing",
-     "size_gb": 7.6, "max_ctx": 262144, "rec_ctx": 65536, "route": "chat"},
+     "size_gb": 22.6, "max_ctx": 49152, "rec_ctx": 49152, "route": "chat"},
     # The MLX build: the app's bundled Ollama only ships the MLX runner, so
     # GGUF builds (e.g. gemma4:12b-it-qat) cannot start here.
     {"id": "gemma4:12b-mlx", "label": "Gemma 4 12B", "short": "Gemma", "maker": "Google",
@@ -380,7 +383,7 @@ def _load_extra_models():
 MODELS.extend(_load_extra_models())
 MODEL_IDS = [m["id"] for m in MODELS]
 # Old ids that should map onto a current registry entry.
-LEGACY_IDS = {"gemma4:12b-it-qat": "gemma4:12b-mlx"}
+LEGACY_IDS = {"gemma4:12b-it-qat": "gemma4:12b-mlx", "qwen3.5:9b": "qwen4:35b-a3b"}     # removed models -> what replaced them
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 
 DEFAULTS = {
@@ -888,6 +891,508 @@ def model_info(model_id):
     return info
 
 
+# ------------------------------------------------------------ Qwen 4 (its own llama.cpp engine)
+# Qwen 4 35B-A3B only fits this Mac as Unsloth's 2-bit GGUF, read with settings
+# Ollama can't set (word table read from the SSD on demand, 8-bit chat cache,
+# small batches). So it runs in the llama.cpp server that ships inside the newer
+# Ollama engine (same folder, same Ollama signature, checked by the app shell at
+# every start). A small relay in front of Ollama makes Qwen 4 look like one more
+# Ollama model to the rest of this file: requests for Qwen 4 go to its engine,
+# everything else passes through unchanged. Only one model is ever in memory:
+# starting Qwen 4 unloads Ollama's models, and any Ollama model request stops Qwen 4.
+Q4_ID = "qwen4:35b-a3b"
+Q4_DIR = os.path.join(DATA_DIR, "gguf", "qwen4-35b-a3b-iq2xxs")
+Q4_MAIN = os.path.join(Q4_DIR, "Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf")
+Q4_FILES = {                      # file -> smallest believable size (a cut-off download is not used)
+    Q4_MAIN: 11 << 30,
+    os.path.join(Q4_DIR, "Qwen4-35B-A3B-UD-IQ2_XXS-00002-of-00002.gguf"): 10 << 30,
+    os.path.join(Q4_DIR, "mmproj-F16.gguf"): 800 << 20,
+}
+Q4_MMPROJ = os.path.join(Q4_DIR, "mmproj-F16.gguf")
+Q4_PORT = int(os.environ.get("LOCALAI_Q4_PORT", "11441"))
+Q4_CTX = 49152                    # 48K: the most that fit in tests (64K ran out of graphics memory)
+Q4_BYTES = 12_500_000_000         # what it holds in memory, for the heat meter and model list
+Q4_IDLE = 30 * 60                 # stopped after 30 minutes unused, like Ollama's keep-alive
+Q4_LOG = os.path.join(DATA_DIR, "qwen4.log")
+REAL_OLLAMA_URL = OLLAMA_URL      # the relay forwards here; OLLAMA_URL points at the relay once it runs
+_q4 = {"proc": None, "busy": 0, "last": 0.0, "exe_ok": {}}
+_q4_lock = threading.Lock()       # start / stop, one at a time
+_q4_busy_lock = threading.Lock()
+
+
+def _real_json(path, payload=None, timeout=10):
+    """Ask the real Ollama directly (not through the relay)."""
+    if payload is None:
+        req = urllib.request.Request(REAL_OLLAMA_URL + path, method="GET")
+    else:
+        req = urllib.request.Request(REAL_OLLAMA_URL + path, data=json.dumps(payload).encode("utf-8"),
+                                     method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read(MAX_UPSTREAM_BYTES).decode("utf-8") or "{}")
+
+
+def q4_exe():
+    """The llama.cpp server of the engine that is running now, if it has one and it is
+    signed by Ollama. The engine built into the app has none, so Qwen 4 needs the update."""
+    try:
+        v = str(_real_json("/api/version", timeout=3).get("version") or "")
+    except Exception:
+        return None
+    if not v or v != engine_installed():
+        return None
+    exe = os.path.join(ENGINE_DIR, v, "llama-server")
+    try:
+        st = os.stat(exe)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode) or not os.access(exe, os.X_OK):
+        return None
+    key = (exe, st.st_mtime_ns, st.st_size)
+    ok = _q4["exe_ok"].get(key)
+    if ok is None:
+        r = subprocess.run(["/usr/bin/codesign", "--verify", "--strict",
+                            "-R=anchor apple generic and certificate leaf[subject.OU] = \"3MU9H2V9Y9\"", exe],
+                           capture_output=True, timeout=60)
+        ok = r.returncode == 0
+        _q4["exe_ok"] = {key: ok}
+    return exe if ok else None
+
+
+def q4_files_ok():
+    for f, least in Q4_FILES.items():
+        try:
+            st = os.stat(f)
+        except OSError:
+            return False
+        if not stat.S_ISREG(st.st_mode) or st.st_size < least:
+            return False
+    return True
+
+
+def q4_available():
+    return q4_files_ok() and q4_exe() is not None
+
+
+def q4_running():
+    p = _q4["proc"]
+    return p is not None and p.poll() is None
+
+
+def _port_in_use(port):
+    s = socket.socket()
+    s.settimeout(0.5)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
+def _q4_clear_stale(exe):
+    """A Qwen 4 engine left behind by a crashed copy of this server: stop it. Anything else
+    on the port is left alone (and Qwen 4 then refuses to start)."""
+    try:
+        pids = subprocess.run(["/usr/sbin/lsof", "-t", "-nP", "-iTCP:%d" % Q4_PORT, "-sTCP:LISTEN"],
+                              capture_output=True, timeout=10).stdout.decode().split()
+    except (OSError, subprocess.SubprocessError):
+        return
+    for pid in pids:
+        try:
+            comm = subprocess.run(["/bin/ps", "-o", "comm=", "-p", pid], capture_output=True, timeout=5).stdout.decode().strip()
+            if os.path.realpath(comm) == os.path.realpath(exe):
+                os.kill(int(pid), 15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    for _ in range(20):
+        if not _port_in_use(Q4_PORT):
+            return
+        time.sleep(0.25)
+
+
+def q4_stop():
+    with _q4_lock:
+        p, _q4["proc"] = _q4["proc"], None
+        if p is not None and p.poll() is None:
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    pass
+    forget_health()
+
+
+def q4_kill_now():
+    """On the way out: never leave a 12 GB engine running after this server is gone."""
+    p = _q4["proc"]
+    if p is not None and p.poll() is None:
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def q4_start():
+    with _q4_lock:
+        if q4_running():
+            return
+        if not q4_files_ok():
+            raise RuntimeError("Qwen 4's files are missing. See README step 3.")
+        exe = q4_exe()
+        if not exe:
+            raise RuntimeError("Qwen 4 needs the newer model engine (Settings > Updates).")
+        # Free memory first: every Ollama model out.
+        try:
+            for m in _real_json("/api/ps", timeout=5).get("models", []):
+                _real_json("/api/generate", {"model": m.get("name", ""), "keep_alive": 0}, timeout=60)
+        except Exception:
+            pass
+        if _port_in_use(Q4_PORT):
+            _q4_clear_stale(exe)
+            if _port_in_use(Q4_PORT):
+                raise RuntimeError("Another program is using port %d, so Qwen 4 can't start." % Q4_PORT)
+        os.makedirs(SCRATCH_DIR, exist_ok=True)
+        log = open(Q4_LOG, "ab")
+        cmd = [exe, "--host", "127.0.0.1", "--port", str(Q4_PORT), "-m", Q4_MAIN,
+               "--mmproj", Q4_MMPROJ, "--no-mmproj-offload",
+               "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
+               "-c", str(Q4_CTX), "--parallel", "1", "-ub", "256", "-b", "256",
+               "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--jinja"]
+        try:
+            p = subprocess.Popen(cmd, cwd=Q4_DIR, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                 env={"HOME": SCRATCH_DIR, "TMPDIR": SCRATCH_DIR, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+                                 start_new_session=True)
+        finally:
+            log.close()
+        _q4["proc"] = p
+        _q4["last"] = time.time()
+        _state["warming"] = Q4_ID
+        try:
+            deadline = time.time() + 240
+            while time.time() < deadline:
+                if p.poll() is not None:
+                    raise RuntimeError("Qwen 4 stopped while starting (see qwen4.log in the data folder).")
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:%d/health" % Q4_PORT, timeout=2) as r:
+                        if b'"ok"' in r.read(200):
+                            break
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            else:
+                raise RuntimeError("Qwen 4 took too long to start.")
+        except Exception:
+            _q4["proc"] = None
+            if p.poll() is None:
+                p.kill()
+            raise
+        finally:
+            if _state["warming"] == Q4_ID:
+                _state["warming"] = None
+            forget_health()
+
+
+def _q4_idle_watch():
+    while True:
+        time.sleep(30)
+        if q4_running() and _q4["busy"] == 0 and time.time() - _q4["last"] > Q4_IDLE:
+            q4_stop()
+
+
+def _q4_body(j, stream):
+    """An Ollama /api/chat request as an OpenAI-style request for llama.cpp."""
+    o = j.get("options") if isinstance(j.get("options"), dict) else {}
+    msgs = []
+    for m in j.get("messages") or []:
+        if not isinstance(m, dict):
+            continue
+        text = m.get("content") if isinstance(m.get("content"), str) else ""
+        imgs = [b for b in (m.get("images") or []) if isinstance(b, str) and b]
+        if imgs:
+            content = [{"type": "text", "text": text}] + [
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + b}} for b in imgs]
+        else:
+            content = text
+        msgs.append({"role": m.get("role") if m.get("role") in ("system", "user", "assistant") else "user", "content": content})
+    body = {"messages": msgs, "stream": stream,
+            "temperature": float(o.get("temperature", 0.7)), "top_p": float(o.get("top_p", 0.9)),
+            "top_k": 20, "min_p": 0.01, "presence_penalty": 1.5,       # Unsloth: keeps the 2-bit build from looping
+            "chat_template_kwargs": {"enable_thinking": j.get("think") is True}}
+    if stream:
+        body["stream_options"] = {"include_usage": True}
+    n = o.get("num_predict")
+    if isinstance(n, int) and n > 0:
+        body["max_tokens"] = n
+    return body
+
+
+def _q4_done(usage, timings, reason, t0):
+    t = timings or {}
+    u = usage or {}
+    return {"model": Q4_ID, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "message": {"role": "assistant", "content": ""}, "done": True,
+            "done_reason": "length" if reason == "length" else "stop",
+            "prompt_eval_count": int(t.get("prompt_n") or u.get("prompt_tokens") or 0),
+            "eval_count": int(t.get("predicted_n") or u.get("completion_tokens") or 0),
+            "prompt_eval_duration": int(float(t.get("prompt_ms") or 0) * 1e6),
+            "eval_duration": int(float(t.get("predicted_ms") or 0) * 1e6),
+            "total_duration": int((time.time() - t0) * 1e9)}
+
+
+class _RelayHandler(BaseHTTPRequestHandler):
+    """Looks like Ollama to the rest of this server. Loopback only."""
+    server_version = "LocalAIRelay"
+
+    def log_message(self, *args):
+        pass
+
+    def _client_gone(self):
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except Exception:
+            return True
+
+    def _send_json(self, code, obj):
+        data = json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _wait(self, conn):
+        """Wait for the answer's headers, hanging up the moment our own caller hangs up."""
+        box = {}
+
+        def get():
+            try:
+                box["resp"] = conn.getresponse()
+            except Exception as exc:
+                box["err"] = exc
+        th = threading.Thread(target=get, daemon=True)
+        th.start()
+        while th.is_alive():
+            th.join(0.2)
+            if th.is_alive() and self._client_gone():
+                try:
+                    conn.sock.shutdown(socket.SHUT_RDWR)
+                except Exception:
+                    pass
+                conn.close()
+                return None
+        if "err" in box:
+            conn.close()
+            raise box["err"]
+        return box["resp"]
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n < 0 or n > (300 << 20):
+            raise ValueError("request too big")
+        return self.rfile.read(n) if n else None
+
+    def do_GET(self):
+        self._route("GET")
+
+    def do_POST(self):
+        self._route("POST")
+
+    def do_DELETE(self):
+        self._route("DELETE")
+
+    def _route(self, method):
+        self.close_connection = True
+        try:
+            raw = self._body()
+        except (ValueError, OSError):
+            return self._send_json(413, {"error": "request too big"})
+        j = None
+        if raw:
+            try:
+                j = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                j = None
+        model = (j.get("model") or j.get("name")) if isinstance(j, dict) else None
+        path = self.path.split("?", 1)[0]
+        if model == Q4_ID:
+            return self._q4(path, j)
+        if method == "GET" and path in ("/api/tags", "/api/ps"):
+            try:
+                out = _real_json(path, timeout=5)
+            except Exception as exc:
+                return self._send_json(502, {"error": "model server unreachable: %s" % exc})
+            if path == "/api/tags" and q4_files_ok() and q4_exe():
+                out.setdefault("models", []).append({"name": Q4_ID, "model": Q4_ID, "size": sum(os.path.getsize(f) for f in Q4_FILES)})
+            if path == "/api/ps" and q4_running():
+                out.setdefault("models", []).append({"name": Q4_ID, "model": Q4_ID, "size": Q4_BYTES, "size_vram": Q4_BYTES})
+            return self._send_json(200, out)
+        if method == "POST" and path in ("/api/chat", "/api/generate", "/api/embed", "/api/embeddings") and model \
+                and not (path == "/api/generate" and isinstance(j, dict) and j.get("keep_alive") == 0) and q4_running():
+            q4_stop()                                   # one model in memory at a time
+        self._pass(method, path, raw)
+
+    def _pass(self, method, path, raw):
+        u = urllib.parse.urlsplit(REAL_OLLAMA_URL)
+        conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=900)
+        try:
+            conn.request(method, self.path, body=raw,
+                         headers={"Content-Type": self.headers.get("Content-Type") or "application/json"} if raw is not None else {})
+            resp = self._wait(conn)
+        except Exception as exc:
+            conn.close()
+            return self._send_json(502, {"error": "model server unreachable: %s" % exc})
+        if resp is None:
+            return
+        try:
+            self.send_response(resp.status)
+            ct = resp.getheader("Content-Type")
+            if ct:
+                self.send_header("Content-Type", ct)
+            self.end_headers()
+            while True:
+                data = resp.read1(65536)
+                if not data:
+                    break
+                self.wfile.write(data)
+                self.wfile.flush()
+        except Exception:
+            pass                                        # our caller left: closing below makes Ollama stop
+        finally:
+            try:
+                resp.close()
+            finally:
+                conn.close()
+
+    def _q4(self, path, j):
+        if path == "/api/show":
+            return self._send_json(200, {"capabilities": ["completion", "vision", "thinking"],
+                                         "model_info": {"qwen4.context_length": Q4_CTX}})
+        if path == "/api/generate":
+            if j.get("keep_alive") == 0:
+                q4_stop()
+                return self._send_json(200, {"model": Q4_ID, "done": True, "done_reason": "unload"})
+            try:
+                q4_start()
+            except RuntimeError as exc:
+                return self._send_json(500, {"error": str(exc)})
+            _q4["last"] = time.time()
+            return self._send_json(200, {"model": Q4_ID, "done": True, "done_reason": "load"})
+        if path == "/api/chat":
+            return self._q4_chat(j)
+        return self._send_json(400, {"error": "Qwen 4 uses its own files in the data folder; it can't be downloaded or deleted from here."})
+
+    def _q4_chat(self, j):
+        try:
+            q4_start()
+        except RuntimeError as exc:
+            return self._send_json(500, {"error": str(exc)})
+        stream = j.get("stream") is not False
+        with _q4_busy_lock:
+            _q4["busy"] += 1
+        t0 = time.time()
+        conn = http.client.HTTPConnection("127.0.0.1", Q4_PORT, timeout=900)
+        try:
+            conn.request("POST", "/v1/chat/completions", body=json.dumps(_q4_body(j, stream)).encode("utf-8"),
+                         headers={"Content-Type": "application/json"})
+            resp = self._wait(conn)
+            if resp is None:
+                return
+            if resp.status != 200:
+                raw = resp.read(1 << 20).decode("utf-8", "replace")
+                try:
+                    msg = json.loads(raw)["error"]["message"]
+                except Exception:
+                    msg = raw[:300]
+                return self._send_json(500 if resp.status >= 500 else 400, {"error": "Qwen 4: %s" % msg})
+            if not stream:
+                d = json.loads(resp.read(MAX_UPSTREAM_BYTES).decode("utf-8"))
+                ch = (d.get("choices") or [{}])[0]
+                m = ch.get("message") or {}
+                out = _q4_done(d.get("usage"), d.get("timings"), ch.get("finish_reason"), t0)
+                out["message"] = {"role": "assistant", "content": m.get("content") or ""}
+                if m.get("reasoning_content"):
+                    out["message"]["thinking"] = m["reasoning_content"]
+                return self._send_json(200, out)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.end_headers()
+            usage = timings = reason = None
+            while True:
+                line = resp.readline(1 << 20)
+                if not line:
+                    break
+                line = line.strip()
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    break
+                try:
+                    d = json.loads(data.decode("utf-8"))
+                except ValueError:
+                    continue
+                if d.get("error"):
+                    err = d["error"].get("message") if isinstance(d["error"], dict) else str(d["error"])
+                    self.wfile.write(json.dumps({"error": "Qwen 4: %s" % err}).encode("utf-8") + b"\n")
+                    self.wfile.flush()
+                    return
+                usage = d.get("usage") or usage
+                timings = d.get("timings") or timings
+                for ch in d.get("choices") or []:
+                    reason = ch.get("finish_reason") or reason
+                    delta = ch.get("delta") or {}
+                    msg = {"role": "assistant", "content": delta.get("content") or ""}
+                    if delta.get("reasoning_content"):
+                        msg["thinking"] = delta["reasoning_content"]
+                    if msg["content"] or msg.get("thinking"):
+                        self.wfile.write(json.dumps({"model": Q4_ID, "message": msg, "done": False}).encode("utf-8") + b"\n")
+                        self.wfile.flush()
+            self.wfile.write(json.dumps(_q4_done(usage, timings, reason, t0)).encode("utf-8") + b"\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass                                        # the page left: closing the engine's connection stops the reply
+        except Exception as exc:
+            try:
+                self._send_json(502, {"error": "Qwen 4: %s" % exc})
+            except Exception:
+                pass
+        finally:
+            conn.close()
+            with _q4_busy_lock:
+                _q4["busy"] -= 1
+            _q4["last"] = time.time()
+
+
+class _Relay(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def _q4_clear_stale_later():
+    """A Qwen 4 engine left running by a copy of this server that was killed outright."""
+    for _ in range(30):
+        exe = q4_exe()
+        if exe:
+            if _port_in_use(Q4_PORT) and not q4_running():
+                _q4_clear_stale(exe)
+            return
+        time.sleep(2)
+
+
+def start_relay():
+    """Start the relay on a free loopback port and point OLLAMA_URL at it."""
+    global OLLAMA_URL
+    relay = _Relay(("127.0.0.1", 0), _RelayHandler)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    threading.Thread(target=_q4_idle_watch, daemon=True).start()
+    OLLAMA_URL = "http://127.0.0.1:%d" % relay.server_address[1]
+    atexit.register(q4_kill_now)
+    return relay
+
+
 # ------------------------------------------------------------ picture maker
 # Z-Image Turbo (Alibaba, Apache 2.0), 4-bit MLX build, run by mflux in a
 # private Python 3.13 environment. Set up once by hand; see HANDOFF.md.
@@ -1084,7 +1589,15 @@ def clean_messages(messages):
 def pick_model(payload, settings):
     # Always answer with the active model, so a stale id from the page can
     # never make Ollama swap in a second model.
-    return settings["model"]
+    mid = settings["model"]
+    if mid == Q4_ID and not q4_available():
+        # Qwen 4 can't run right now (its files are gone or the built-in engine is in use):
+        # answer with another downloaded model instead of failing.
+        installed = installed_models() or []
+        for m in MODELS:
+            if m["id"] != Q4_ID and any(_matches(n, m["id"]) for n in installed):
+                return m["id"]
+    return mid
 
 
 def upstream_error(detail):
@@ -5081,6 +5594,7 @@ def _watch_parent():
     while True:
         time.sleep(2)
         if os.getppid() != start:
+            q4_kill_now()
             os._exit(0)
 
 
@@ -5097,6 +5611,10 @@ def main():
     except Exception:
         pass
     port = SERVER_PORT
+    start_relay()                                        # Qwen 4 + Ollama behind one address; see "Qwen 4"
+    # The app stops this server with SIGTERM: take the Qwen 4 engine down with it.
+    signal.signal(signal.SIGTERM, lambda *_: (q4_kill_now(), os._exit(0)))
+    threading.Thread(target=_q4_clear_stale_later, daemon=True).start()
     if os.environ.get("LOCALAI_SUPPORT_DIR"):          # started by the app, not by hand
         threading.Thread(target=_watch_parent, daemon=True).start()
     threading.Thread(target=_sweeper, daemon=True).start()

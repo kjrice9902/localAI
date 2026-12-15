@@ -36,4 +36,8 @@
 /setup/imagegen/flux2-klein-4b-q4/*
 !/setup/imagegen/flux2-klein-4b-q4/REVISION
 !/setup/imagegen/flux2-klein-4b-q4/SHA256SUMS
+!/setup/qwen4/
+/setup/qwen4/*
+!/setup/qwen4/REVISION
+!/setup/qwen4/SHA256SUMS
 .DS_Store

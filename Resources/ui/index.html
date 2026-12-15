@@ -2129,7 +2129,7 @@ function refreshModels() {
 /* ---------- Auto: pick the model for each message ---------- */
 function modelByRoute(r) {
   var all = MODELS.filter(function (m) { return (m.route || "chat") === r; });
-  return all.filter(function (m) { return m.added && m.installed; })[0] || all[0];      // a newer model you added and downloaded takes over that job
+  return all.filter(function (m) { return m.added && m.installed; })[0] || all.filter(function (m) { return m.installed; })[0] || MODELS.filter(function (m) { return m.installed; })[0] || all[0];      // a newer model you added and downloaded takes over that job
 }
 var CODE_RE = new RegExp([
   "```", "=>", "\\bdef \\w+\\(", "^\\s*(import|from|const|let|var|function|#include)\\s",
@@ -2690,7 +2690,7 @@ function renderSection() {
       var modelLines = MODELS.map(function (m) { return esc(m.label) + " by " + esc(m.maker) + " · " + m.size_gb + " GB · " + (m.installed ? "installed" : "not downloaded"); }).join("<br>");
       row.innerHTML = "<span>Built by</span><span>Claude, Anthropic's AI. November 2026.</span>" +
         "<span>Models</span><span>" + (modelLines || "—") + "</span>" +
-        "<span>Licenses</span><span>Qwen 3.5: Apache 2.0 (Alibaba). Gemma 4: Apache 2.0 (Google).</span>" +
+        "<span>Licenses</span><span>Qwen 4: Apache 2.0 (Alibaba; 2-bit build by Unsloth). Gemma 4: Apache 2.0 (Google).</span>" +
         "<span>Data folder</span><span><code>~/Library/Application Support/LocalAI</code> (settings.json, threads, models)</span>" +
         '<span>Check</span><span><button class="btn" id="checkBtn">Check my app</button> <small>Tries each part of the app with a harmless test.</small><div class="check-list" id="checkList" hidden></div></span>' +
         '<span>Shortcuts</span><span>⌃⌥A quick ask (from any app) · ⌘N new chat · ⌘1 / ⌘2 switch model · ⌘⇧M dictate · ⌘, settings · ⌘\\ sidebar · ⌘+ / ⌘− zoom · Esc stop / close</span>' +
