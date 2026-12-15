@@ -206,7 +206,18 @@ input, textarea, select { font: inherit; color: inherit; }
 .model-row:hover { background: var(--hover); }
 .model-row.on { background: var(--active); }
 .model-row .mi { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; flex: none; }
-#modelMenu .mi, #modelBtn .mi { display: none; }      /* words only in the model menu and its button (the user's choice) */
+#modelMenu .mi, #modelBtn .mi { display: none; }
+/* The + menu holds every message option; only options that are ON show as chips beside it. */
+.plus-wrap { position: relative; flex: none; }
+.plus-btn { width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); border: 1px solid var(--border); transition: background .15s, color .15s, transform .2s var(--ease); }
+.plus-btn:hover, .plus-btn.open { color: var(--text); background: var(--hover); }
+.plus-btn.open svg { transform: rotate(45deg); }
+.plus-btn svg { transition: transform .2s var(--ease); }
+.plus-menu { top: auto; bottom: calc(100% + 10px); left: 0; right: auto; width: min(380px, calc(100vw - 40px)); max-height: min(520px, 70vh); overflow-y: auto; transform-origin: bottom left; }
+.plus-menu .model-row .st.on { color: var(--a1); border-color: color-mix(in srgb, var(--a1) 45%, transparent); }
+.plus-menu .psep { height: 1px; background: var(--border); margin: 6px 10px; }
+.crow .toggle-chip:not(.on) { display: none !important; }
+#attachBtn, #audioBtn { display: none !important; }      /* words only in the model menu and its button (the user's choice) */
 .model-btn { padding-left: 12px; }
 .model-row .mt { flex: 1; min-width: 0; }
 .model-row .mt b { display: block; font-size: 14px; }
@@ -776,6 +787,7 @@ input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.15); }
           <div class="model-menu" id="slash"></div>
           <textarea id="input" rows="1" placeholder="Message…"></textarea>
           <div class="crow">
+            <div class="plus-wrap"><button class="plus-btn" id="plusBtn" title="Add files and options" aria-haspopup="menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button><div class="model-menu plus-menu" id="plusMenu" role="menu"></div></div>
             <button class="toggle-chip" id="thinkChip" title="Reasoning: think before answering (slower)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>Think</button>
             <button class="toggle-chip" id="picChip" hidden title="Picture: your next message is drawn as a picture (or start a message with &quot;Draw&quot;)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>Picture</button>
             <button class="toggle-chip on" id="editChip" hidden title="Your next message changes this picture. Click to cancel."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Editing picture ✕</button>
@@ -2342,6 +2354,47 @@ function closeModelMenu() { $("#modelMenu").classList.remove("show"); $("#modelB
 $("#modelBtn").onclick = function (e) { e.stopPropagation(); if ($("#modelMenu").classList.contains("show")) closeModelMenu(); else openModelMenu(); };
 document.addEventListener("click", function (e) { if (!e.target.closest || !e.target.closest(".model-wrap")) closeModelMenu(); });
 
+/* ------------------------------------------------------------ the + menu (files and message options) */
+var PLUS_OPTS = [["thinkChip", "Think", "Reasons before answering. Better on hard questions, slower."],
+  ["picChip", "Picture", "Your next message is drawn as a picture."],
+  ["runChip", "Auto-run", "Python the model writes runs by itself, sealed off, and it sees the result."],
+  ["webChip", "Web search", "Looks each message up on the internet first and answers with sources."],
+  ["effortChip", "Effort", "Careful re-reads and fixes the answer; Deep also plans first. Click to change."],
+  ["talkChip", "Talk mode", "Speak, hear the answer, speak again. Hands-free."],
+  ["macChip", "Mac access", "Commands the model writes can run on your Mac. You are asked before each one."],
+  ["netChip", "Internet for Mac commands", "Lets those commands download and install. Off unless you turn it on."]];
+function renderPlusMenu() {
+  var box = $("#plusMenu"); box.innerHTML = "";
+  function row(label, sub, status, on, act, keepOpen) {
+    var r = document.createElement("button"); r.className = "model-row"; r.setAttribute("role", "menuitem");
+    r.innerHTML = '<span class="mt"><b></b><small></small></span>' + (status ? '<span class="st"></span>' : "");
+    r.querySelector("b").textContent = label; r.querySelector("small").textContent = sub;
+    if (status) { var st = r.querySelector(".st"); st.textContent = status; if (on) st.classList.add("on"); }
+    r.onclick = function (e) { e.stopPropagation(); if (!keepOpen) closePlusMenu(); act(); if (keepOpen) renderPlusMenu(); };
+    box.appendChild(r);
+  }
+  row("Add photo or document", "PDF, Word, text or a picture. You can also paste or drag files in.", "", false, function () { $("#attachFile").click(); });
+  if (audioAllowed()) row("Add audio", "A voice memo, recording or song for Gemma to listen to.", "", false, function () { $("#audioFile").click(); });
+  var sep = document.createElement("div"); sep.className = "psep"; box.appendChild(sep);
+  PLUS_OPTS.forEach(function (o) {
+    var c = $("#" + o[0]); if (!c || c.hidden || c.style.display === "none") return;
+    var isEffort = o[0] === "effortChip", on = c.classList.contains("on");
+    var status = isEffort ? ({ careful: "Careful", deep: "Deep" }[S && S.effort] || "Normal") : on ? "On" : "Off";
+    // A click that doesn't bubble: it toggles the option without counting as a click outside the menu.
+    row(o[1], o[2], status, isEffort ? status !== "Normal" : on, function () { c.dispatchEvent(new MouseEvent("click", { bubbles: false, cancelable: true })); }, o[0] !== "talkChip");
+  });
+}
+function closePlusMenu() { $("#plusMenu").classList.remove("show"); $("#plusBtn").classList.remove("open"); }
+$("#plusBtn").onclick = function (e) {
+  e.stopPropagation();
+  if ($("#plusMenu").classList.contains("show")) return closePlusMenu();
+  closeModelMenu(); renderPlusMenu(); $("#plusMenu").classList.add("show"); $("#plusBtn").classList.add("open");
+};
+document.addEventListener("click", function (e) { if (!e.target.closest || !e.target.closest(".plus-wrap")) closePlusMenu(); });
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && $("#plusMenu").classList.contains("show")) { closePlusMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
 /* ------------------------------------------------------------ markdown */
 function inline(s) {
   var codes = [];
@@ -2554,7 +2607,7 @@ var FEATURES = [
     ["Two models, picked for you", "Auto sends everyday chat to Qwen and code, audio and app work to Gemma, one message at a time. The app always opens in Auto.", "Model button in the top bar", "model"],
     ["Pick a model yourself", "Choose Qwen or Gemma by hand. That turns Auto off until the next launch.", "Top bar, or ⌘1 / ⌘2", "model"],
     ["Pin a model to one chat", "One chat always uses the model you pinned, even with Auto on.", "Model menu, Pin to this chat"],
-    ["Think", "The model reasons before answering. Better on hard problems, 30 s to 2 min slower. Always off when the app opens.", "Think button under the message box", "model"],
+    ["Think", "The model reasons before answering. Better on hard problems, 30 s to 2 min slower. Always off when the app opens.", "+ menu under the message box", "model"],
     ["Answer style", "Normal, Short, Detailed or Blunt answers in every chat.", "Settings, Chat", "chat"],
     ["Edit and resend", "Change a message you sent and get a new answer.", "Pencil under your message"],
     ["Try again keeps every answer", "Ask again and flip between all the answers with ‹ ›.", "Arrow button under a reply"],
@@ -2564,28 +2617,28 @@ var FEATURES = [
     ["Switch chats during a reply", "Open other chats while an answer is still being written. The busy chat shows pulsing dots.", "Sidebar"],
     ["Read aloud", "Hear any reply in your Mac's voice, or have every reply read out.", "Speaker under a reply; Settings, Voice & shortcuts", "voice"],
     ["Dictation", "Talk instead of typing, recognized on this Mac.", "Mic button, or ⌘⇧M", "voice"],
-    ["Talk mode", "Hands-free: speak, hear the answer, speak again. Esc stops.", "Talk button under the message box"],
+    ["Talk mode", "Hands-free: speak, hear the answer, speak again. Esc stops.", "+ menu under the message box"],
     ["Quick ask from anywhere", "Press Control-Option-A in any app for a small box that starts a new chat here.", "Settings, Voice & shortcuts", "voice"],
     ["Ask Local AI on selected text", "Select text in any app, then the app menu, Services, Ask Local AI.", "Services menu", "voice"],
     ["Open at login", "Starts Local AI when you log in.", "Settings, Voice & shortcuts", "voice"]
   ] },
   { g: "Smarter answers", items: [
-    ["Effort: Normal, Careful, Deep", "Careful re-reads the answer and fixes a mistake it can name. Deep also plans and works through steps first. Slower, more careful.", "Careful button under the message box; Settings, Smarter answers", "smart"],
+    ["Effort: Normal, Careful, Deep", "Careful re-reads the answer and fixes a mistake it can name. Deep also plans and works through steps first. Slower, more careful.", "+ menu (Effort); Settings, Smarter answers", "smart"],
     ["Not sure note", "When the model isn't confident, a note shows with a button to look it up on the web.", "Under the answer; Settings, Smarter answers", "smart"],
     ["Second opinion", "The other model reviews the answer and says if it agrees.", "2nd button under the last answer"],
-    ["Web search", "Looks each message up on the internet first (DuckDuckGo) and answers with numbered sources. Off by default; the only thing that sends your words off the Mac.", "Web button under the message box"]
+    ["Web search", "Looks each message up on the internet first (DuckDuckGo) and answers with numbered sources. Off by default; the only thing that sends your words off the Mac.", "+ menu under the message box"]
   ] },
   { g: "Files, photos and audio", items: [
-    ["Photos and screenshots", "Attach, paste or drag in a picture and ask about it.", "Paperclip button"],
-    ["Documents", "PDF, Word, RTF, OpenDocument, web pages and text. Hidden text and hidden instructions are removed before the model reads them.", "Paperclip button"],
+    ["Photos and screenshots", "Attach, paste or drag in a picture and ask about it.", "+ menu (Add photo or document)"],
+    ["Documents", "PDF, Word, RTF, OpenDocument, web pages and text. Hidden text and hidden instructions are removed before the model reads them.", "+ menu (Add photo or document)"],
     ["Long documents", "Files too big to read whole (up to about 1000 pages) are searched, and the model is told which parts it did not read.", "Automatic"],
     ["Search documents by meaning", "Finds passages that say the same thing in different words.", "Settings, Smarter answers", "smart"],
-    ["Audio", "Voice memos, recordings and songs for Gemma to listen to.", "Audio button", ""],
-    ["Long recordings", "Clips over 10 minutes (up to 3 hours) are written out word for word with time marks.", "Audio button"],
+    ["Audio", "Voice memos, recordings and songs for Gemma to listen to.", "+ menu (Add audio)", ""],
+    ["Long recordings", "Clips over 10 minutes (up to 3 hours) are written out word for word with time marks.", "+ menu (Add audio)"],
     ["Watched folder", "Pick one folder of documents; matching passages are used in any chat. Nothing in it is changed.", "Settings, Smarter answers", "smart"]
   ] },
   { g: "Pictures", items: [
-    ["Picture maker", "Start a message with “Draw” or turn on Picture to make a new picture on this Mac.", "Picture button; size in Settings, Model", "model"],
+    ["Picture maker", "Start a message with “Draw” or turn on Picture to make a new picture on this Mac.", "+ menu (Picture); size in Settings, Model", "model"],
     ["Picture editor", "Change a picture: “add a dog”, “make it daytime”. Works on made pictures and your own photos.", "Edit this picture button under a picture"],
     ["Pictures from the chat", "“Draw me based on that text” first has the model read the chat and plan the scene.", "Automatic"],
     ["Save pictures", "Save button, or right-click a picture, Save Picture…", "Under a picture"]
@@ -2599,8 +2652,8 @@ var FEATURES = [
     ["My apps", "Every app the models made: open, rename, save as a file, delete.", "Settings, My apps", "apps"],
     ["Fold code", "Code shows as a one-line bar you can open and close.", "Show code button; Settings, Code & apps", "code"],
     ["Run Python", "Python runs in a sealed box with no internet and no access to your files, with numpy, pandas and matplotlib for charts.", "Run button on a code block"],
-    ["Auto-run", "The model runs its own Python and uses the result, like a calculator.", "Auto-run button under the message box", "code"],
-    ["Mac access", "Turn on Mac for a chat and the model can run commands on your real Mac. A window asks you before every one.", "Mac button under the message box", "mac"],
+    ["Auto-run", "The model runs its own Python and uses the result, like a calculator.", "+ menu under the message box", "code"],
+    ["Mac access", "Turn on Mac for a chat and the model can run commands on your real Mac. A window asks you before every one.", "+ menu under the message box", "mac"],
     ["No-asking list and run history", "Simple safe commands you trust can skip the window; every run is logged.", "Settings, Mac access", "mac"]
   ] },
   { g: "Organizing", items: [
