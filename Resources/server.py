@@ -403,6 +403,7 @@ DEFAULTS = {
     # appearance
     "theme": "dark",           # dark | light | system
     "look": "calm",            # calm (Claude-style, default) | classic (the original gradients)
+    "calm_accent": "clay",     # the Calm look's accent color
     "accent": "rainbow",
     "font_size": 18,
     "code_font_size": 15,
@@ -458,6 +459,7 @@ CHOICES = {
     "update_check": ("off", "weekly"),
     "theme": ("dark", "light", "system"),
     "look": ("calm", "classic"),
+    "calm_accent": ("clay", "blue", "green", "purple", "pink", "teal", "gold", "gray"),
     "accent": ("rainbow", "tropical", "neon", "fiesta", "sunset", "ember", "candy", "rose", "gold",
                "forest", "mint", "ocean", "sky", "mono"),
     "density": ("compact", "comfortable"),
