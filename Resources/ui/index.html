@@ -206,6 +206,8 @@ input, textarea, select { font: inherit; color: inherit; }
 .model-row:hover { background: var(--hover); }
 .model-row.on { background: var(--active); }
 .model-row .mi { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; flex: none; }
+#modelMenu .mi, #modelBtn .mi { display: none; }      /* words only in the model menu and its button (the user's choice) */
+.model-btn { padding-left: 12px; }
 .model-row .mt { flex: 1; min-width: 0; }
 .model-row .mt b { display: block; font-size: 14px; }
 .model-row .mt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
