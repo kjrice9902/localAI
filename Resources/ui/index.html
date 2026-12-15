@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- Local AI chat interface. Created and maintained by Claude (Anthropic's AI), Nov 2026. -->
-<html lang="en" data-theme="dark" data-accent="rainbow" data-density="compact">
+<html lang="en" data-theme="dark" data-accent="rainbow" data-density="compact" data-look="calm">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -654,6 +654,79 @@ input[type=range]::-webkit-slider-thumb:hover { transform: scale(1.15); }
   .rng { width: 180px; }
   .pill { display: none; }
 }
+/* ------------------------------------------------------------ "Calm" look (default): warm and plain, in the
+   style of Claude's apps. Classic (above) keeps the gradients; this layer only restyles. */
+[data-look="calm"] { --serif: ui-serif, "Iowan Old Style", Charter, "Palatino", Georgia, serif; }
+[data-look="calm"][data-theme="light"] {
+  --bg: #faf9f5; --bg2: #ffffff; --panel: #f3f1ea; --panel-solid: #ffffff;
+  --hover: rgba(31,30,29,.045); --active: rgba(31,30,29,.085);
+  --text: #1f1e1d; --muted: #6f6d66; --faint: #a19f97;
+  --border: rgba(31,30,29,.09); --border2: rgba(31,30,29,.16);
+  --code-bg: #f4f2ec; --shadow: 0 12px 40px rgba(31,30,29,.12); --ubub: #efece3;
+  --a1: #c2603c; --a2: #a94f2f; --a3: #d98a6c;
+}
+[data-look="calm"][data-theme="dark"] {
+  --bg: #262624; --bg2: #30302e; --panel: #1f1e1d; --panel-solid: #30302e;
+  --hover: rgba(255,255,255,.05); --active: rgba(255,255,255,.09);
+  --text: #f2f0e8; --muted: #a8a59c; --faint: #75736c;
+  --border: rgba(255,255,255,.08); --border2: rgba(255,255,255,.14);
+  --code-bg: #1f1e1d; --shadow: 0 12px 40px rgba(0,0,0,.45); --ubub: #161615;
+  --a1: #d97757; --a2: #e08a6c; --a3: #c2603c;
+}
+[data-look="calm"] { --grad: linear-gradient(var(--a1), var(--a1)); --grad3: linear-gradient(var(--text), var(--text)); --orb: var(--a1); }
+
+/* no floating color blobs, glass blur or glows */
+[data-look="calm"] .blobs { display: none; }
+[data-look="calm"] :is(.sidebar, .rail) { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; border-color: var(--border); }
+[data-look="calm"] .topbar.scrolled { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+
+/* sidebar */
+[data-look="calm"] .brand-name span { background: none; color: inherit; }
+[data-look="calm"] .brand .orb { background: var(--a1); box-shadow: none; }
+[data-look="calm"] .orb::after { display: none; }
+[data-look="calm"] .new-btn { justify-content: flex-start; background: transparent; color: var(--text); font-weight: 500; box-shadow: none; padding: 9px 10px; margin: 6px 8px 8px; }
+[data-look="calm"] .new-btn svg { width: 22px; height: 22px; padding: 4px; border-radius: 50%; background: var(--a1); color: #fff; }
+[data-look="calm"] .new-btn:hover { background: var(--hover); transform: none; filter: none; box-shadow: none; }
+[data-look="calm"] .new-btn kbd { margin-left: auto; background: var(--hover); color: var(--muted); }
+[data-look="calm"] .search input { background: var(--bg2); }
+[data-look="calm"] .group-label { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+[data-look="calm"] .titem { color: var(--text); }
+[data-look="calm"] .titem.active::before { display: none; }
+
+/* conversation */
+[data-look="calm"] .msg.user .bubble { background: var(--ubub); color: var(--text); border-radius: 18px; box-shadow: none; }
+[data-look="calm"] .msg.assistant .side { display: none; }
+[data-look="calm"] .msg.assistant .body { font-family: var(--serif); line-height: 1.7; }
+[data-look="calm"] .msg.assistant .body :is(h1, h2, h3, h4) { font-family: var(--serif); font-weight: 600; letter-spacing: 0; }
+[data-look="calm"] .msg.assistant .body :is(code, pre, .code, .code-head, table, .runout) { font-family: var(--mono); }
+[data-look="calm"] .msg.assistant .body table { font-family: var(--font); }
+[data-look="calm"] .body a.lnk { color: var(--a1); text-decoration-color: color-mix(in srgb, var(--a1) 45%, transparent); }
+
+/* welcome screen */
+[data-look="calm"] .welcome .orb { width: 34px; height: 34px; margin-bottom: 18px; animation: none; background: var(--a1); box-shadow: none; border-radius: 10px; }
+[data-look="calm"] .welcome h1 { font-family: var(--serif); font-weight: 400; font-size: 40px; letter-spacing: -.01em; background: none; color: var(--text); animation: none; }
+[data-look="calm"] .chip { background: var(--bg2); backdrop-filter: none; -webkit-backdrop-filter: none; }
+[data-look="calm"] .chip:hover { transform: none; box-shadow: none; border-color: var(--border2); background: var(--hover); }
+
+/* message box */
+[data-look="calm"] .composer, [data-look="calm"] .composer.focus, [data-look="calm"] .composer.drop {
+  padding: 0; background: var(--bg2); border: 1px solid var(--border2); border-radius: 20px; box-shadow: 0 4px 18px rgba(0,0,0,.06); }
+[data-look="calm"] .composer.focus { border-color: color-mix(in srgb, var(--text) 28%, transparent); }
+[data-look="calm"] .composer.drop { border-color: var(--a1); }
+[data-look="calm"] .composer-inner { background: transparent; border-radius: 20px; }
+[data-look="calm"] .toggle-chip.on { color: var(--a1); background: color-mix(in srgb, var(--a1) 12%, transparent); border-color: color-mix(in srgb, var(--a1) 40%, transparent); box-shadow: none; }
+[data-look="calm"] .send { background: var(--a1); border-radius: 10px; box-shadow: none; }
+[data-look="calm"] .send:hover { transform: none; filter: brightness(1.07); }
+[data-look="calm"] .send:disabled { background: var(--active); color: var(--faint); opacity: 1; }
+
+/* buttons, switches, toasts, settings */
+[data-look="calm"] .btn.primary { background: var(--a1); }
+[data-look="calm"] .switch.on { background: var(--a1); }
+[data-look="calm"] .toast::before { background: var(--a1); }
+[data-look="calm"] .modal-bg { background: rgba(20,19,17,.35); backdrop-filter: none; -webkit-backdrop-filter: none; }
+[data-look="calm"] .mnav { background: var(--panel); }
+[data-look="calm"] .mnav button.on .sw { background: var(--a1); box-shadow: none; }
+[data-look="calm"] .mbody h3 { font-family: var(--serif); font-weight: 500; font-size: 22px; }
 </style>
 </head>
 <body>
@@ -2355,6 +2428,7 @@ function applySettings() {
   var theme = S.theme === "system" ? (mq.matches ? "dark" : "light") : S.theme;
   root.dataset.theme = theme;
   root.dataset.accent = S.accent;
+  root.dataset.look = S.look === "classic" ? "classic" : "calm";
   root.dataset.density = S.density;
   root.style.setProperty("--fs", S.font_size + "px");
   root.style.setProperty("--cfs", S.code_font_size + "px");
@@ -2554,7 +2628,7 @@ var FEATURES = [
     ["Check my app", "Tests each part of the app with a harmless test.", "Settings, About", "about"]
   ] },
   { g: "Looks", items: [
-    ["Themes and colors", "Dark, light or system, and many color themes.", "Settings, Appearance", "appearance"],
+    ["Look, themes and colors", "Calm (warm and simple, in the style of Claude; the default) or Classic (the original gradients and color themes), in dark, light or system.", "Settings, Appearance", "appearance"],
     ["Text size and zoom", "Message and code text sizes; ⌘+ / ⌘− zooms.", "Settings, Appearance", "appearance"],
     ["Plugin rail", "Reorder and color the side icons.", "Settings, Plugin rail", "rail"]
   ] }
@@ -2592,8 +2666,9 @@ function featuresSection() {
 var SECTIONS = [
   { id: "features", label: "All features", lead: "Everything Local AI can do, in plain words, and where to find it. Click Open to jump to its settings.", items: [{ type: "features" }] },
   { id: "appearance", group: "Look & feel", label: "Appearance", lead: "Make it yours. Changes apply instantly.", items: [
+    { k: "look", type: "seg", label: "Look", desc: "Calm is warm and simple, in the style of Claude. Classic is the original colorful look with gradients and color themes.", opts: [["calm", "Calm"], ["classic", "Classic"]] },
     { k: "theme", type: "seg", label: "Theme", opts: [["dark", "Dark"], ["light", "Light"], ["system", "System"]] },
-    { k: "accent", type: "accent", label: "Color theme", desc: "The first four are multicolor (Rainbow, Tropical, Neon, Fiesta); the rest are single colors, and the last is Monochrome (no color at all). Hover a circle to see its name." },
+    { k: "accent", type: "accent", classic: true, label: "Color theme", desc: "The first four are multicolor (Rainbow, Tropical, Neon, Fiesta); the rest are single colors, and the last is Monochrome (no color at all). Hover a circle to see its name." },
     { k: "font_size", type: "range", label: "Font size", desc: "Text size for messages.", min: 12, max: 28, step: 1, fmt: function (v) { return v + " px"; } },
     { k: "code_font_size", type: "range", label: "Code font size", desc: "Text size inside code blocks.", min: 10, max: 24, step: 1, fmt: function (v) { return v + " px"; } }
   ] },
@@ -2684,6 +2759,7 @@ function renderSection() {
   body.innerHTML = '<button class="icon-btn close-x" id="closeX" title="Close (Esc)">' + ICON.x + '</button><span class="saved">Saved ✓</span><h3>' + sec.label + '</h3><p class="lead">' + sec.lead + "</p>";
   $("#closeX").onclick = closeSettings;
   sec.items.forEach(function (it) {
+    if (it.classic && S.look !== "classic") return;        // e.g. color themes belong to the Classic look
     var row = document.createElement("div");
     row.className = "row" + (it.type === "textarea" ? " stack" : "");
     var lbl = '<div class="lbl"><b>' + (it.label || "") + "</b>" + (it.desc ? "<small>" + it.desc + "</small>" : "") + "</div>";
@@ -4741,6 +4817,10 @@ function updateBanner() {
   if (p) {
     $("#bannerText").textContent = "Downloading " + am.label + "… " + p.pct + "%";
     $("#bar").hidden = false; $("#bar").style.display = ""; $("#barFill").style.width = p.pct + "%"; $("#pullBtn").style.display = "none";
+  } else if (/^qwen4:/.test(am.id)) {
+    // Qwen 4 isn't an engine download: it needs its own files and the newer engine (README step 3).
+    $("#bannerText").textContent = am.label + " isn't set up on this Mac (it needs its files and the engine from Settings › Updates; see the README). Gemma answers meanwhile.";
+    $("#bar").hidden = true; $("#pullBtn").style.display = "none";
   } else {
     $("#bannerText").textContent = am.label + " isn't downloaded yet (" + am.size_gb + " GB, one time).";
     $("#bar").hidden = true; $("#pullBtn").style.display = ""; $("#pullBtn").disabled = false;

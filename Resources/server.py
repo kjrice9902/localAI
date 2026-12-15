@@ -402,6 +402,7 @@ DEFAULTS = {
     "autocompact_pct": 60,     # compact when a thread passes this % of its context
     # appearance
     "theme": "dark",           # dark | light | system
+    "look": "calm",            # calm (Claude-style, default) | classic (the original gradients)
     "accent": "rainbow",
     "font_size": 18,
     "code_font_size": 15,
@@ -456,6 +457,7 @@ CHOICES = {
     "effort": ("normal", "careful", "deep"),
     "update_check": ("off", "weekly"),
     "theme": ("dark", "light", "system"),
+    "look": ("calm", "classic"),
     "accent": ("rainbow", "tropical", "neon", "fiesta", "sunset", "ember", "candy", "rose", "gold",
                "forest", "mint", "ocean", "sky", "mono"),
     "density": ("compact", "comfortable"),
