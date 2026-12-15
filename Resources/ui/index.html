@@ -207,6 +207,7 @@ input, textarea, select { font: inherit; color: inherit; }
 .model-row.on { background: var(--active); }
 .model-row .mi { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; flex: none; }
 #modelMenu .mi, #modelBtn .mi { display: none; }
+#rail { display: none !important; }      /* the icon rail was removed: its non-duplicate items live in the + menu */
 /* The + menu holds every message option; only options that are ON show as chips beside it. */
 .plus-wrap { position: relative; flex: none; }
 .plus-btn { width: 34px; height: 34px; border-radius: 999px; display: grid; place-items: center; color: var(--muted); border: 1px solid var(--border); transition: background .15s, color .15s, transform .2s var(--ease); }
@@ -2384,6 +2385,12 @@ function renderPlusMenu() {
     // A click that doesn't bubble: it toggles the option without counting as a click outside the menu.
     row(o[1], o[2], status, isEffort ? status !== "Normal" : on, function () { c.dispatchEvent(new MouseEvent("click", { bubbles: false, cancelable: true })); }, o[0] !== "talkChip");
   });
+  var sep2 = document.createElement("div"); sep2.className = "psep"; box.appendChild(sep2);
+  row("Read replies aloud", "Every reply is read out loud when it finishes.", S && S.speak_replies ? "On" : "Off", !!(S && S.speak_replies), function () {
+    setSetting("speak_replies", !S.speak_replies);
+    if (!S.speak_replies && typeof stopSpeaking === "function") stopSpeaking();
+  }, true);
+  row("Settings", "Everything else (also ⌘,).", "", false, function () { openSettings(); });
 }
 function closePlusMenu() { $("#plusMenu").classList.remove("show"); $("#plusBtn").classList.remove("open"); }
 $("#plusBtn").onclick = function (e) {
@@ -2686,7 +2693,6 @@ var FEATURES = [
   { g: "Looks", items: [
     ["Look, themes and colors", "Calm (warm and simple, in the style of Claude; the default) or Classic (the original gradients and color themes), in dark, light or system.", "Settings, Appearance", "appearance"],
     ["Text size and zoom", "Message and code text sizes; ⌘+ / ⌘− zooms.", "Settings, Appearance", "appearance"],
-    ["Plugin rail", "Reorder and color the side icons.", "Settings, Plugin rail", "rail"]
   ] }
 ];
 function featuresSection() {
@@ -2728,7 +2734,6 @@ var SECTIONS = [
     { k: "font_size", type: "range", label: "Font size", desc: "Text size for messages.", min: 12, max: 28, step: 1, fmt: function (v) { return v + " px"; } },
     { k: "code_font_size", type: "range", label: "Code font size", desc: "Text size inside code blocks.", min: 10, max: 24, step: 1, fmt: function (v) { return v + " px"; } }
   ] },
-  { id: "rail", label: "Plugin rail", lead: "Reorder the plugin icons in the sidebar panel list and give each one a color. Choices are saved in the app.", items: [{ type: "rail" }] },
   { id: "chat", group: "Chatting", label: "Chat", lead: "How conversations look and how you send messages.", items: [
     { k: "style", type: "seg", label: "Answer style", desc: "How the models write their answers in every chat.", opts: [["normal", "Normal"], ["short", "Short"], ["detailed", "Detailed"], ["blunt", "Blunt"]] },
     { k: "density", type: "seg", label: "Transcript view", desc: "Compact fits more on screen.", opts: [["compact", "Compact"], ["comfortable", "Comfortable"]] },
