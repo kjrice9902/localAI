@@ -214,9 +214,12 @@ input, textarea, select { font: inherit; color: inherit; }
 .plus-btn:hover, .plus-btn.open { color: var(--text); background: var(--hover); }
 .plus-btn.open svg { transform: rotate(45deg); }
 .plus-btn svg { transition: transform .2s var(--ease); }
-.plus-menu { top: auto; bottom: calc(100% + 10px); left: 0; right: auto; width: min(380px, calc(100vw - 40px)); max-height: min(520px, 70vh); overflow-y: auto; transform-origin: bottom left; }
+.plus-menu { top: auto; bottom: calc(100% + 10px); left: 0; right: auto; width: min(430px, calc(100vw - 40px)); max-height: min(640px, 75vh); overflow-y: auto; transform-origin: bottom left; }
 .plus-menu .model-row .st.on { color: var(--a1); border-color: color-mix(in srgb, var(--a1) 45%, transparent); }
 .plus-menu .psep { height: 1px; background: var(--border); margin: 6px 10px; }
+.plus-menu .model-row { align-items: flex-start; }
+.plus-menu .model-row .mt small { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }   /* full description, wrapped */
+.plus-menu .model-row .st { margin-top: 2px; }
 .crow .toggle-chip:not(.on) { display: none !important; }
 #attachBtn, #audioBtn { display: none !important; }      /* words only in the model menu and its button (the user's choice) */
 .model-btn { padding-left: 12px; }
