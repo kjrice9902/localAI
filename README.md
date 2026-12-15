@@ -144,6 +144,26 @@ P="$HOME/Library/Application Support/LocalAI/pyenv"
 "$P/bin/pip" install --require-hashes -r setup/pyenv/requirements.lock
 ```
 
+## 6. The natural read-aloud voice (optional, about 500 MB)
+
+Read aloud can use **Kokoro-82M** (Apache 2.0), a lifelike voice made on your Mac, through
+kokoro-onnx. Without it, the app uses the Mac's built-in voice.
+
+```bash
+T="$HOME/Library/Application Support/LocalAI/tts"
+mkdir -p "$T"
+/Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -m venv "$T/venv"
+"$T/venv/bin/pip" install --require-hashes --only-binary :all: --no-deps -r setup/tts/requirements.lock
+B=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1
+curl -fL -o "$T/kokoro-v1.0.onnx" $B/kokoro-v1.0.onnx
+curl -fL -o "$T/voices-v1.0.bin" $B/voices-v1.0.bin
+cp setup/tts/{SHA256SUMS,REVISION} "$T/"
+(cd "$T" && shasum -a 256 -c SHA256SUMS)
+```
+
+Each piece of text is spoken by a short sealed-off run (no internet, reads only that folder).
+Pick the voice and speed in **Settings → Voice & shortcuts**.
+
 ## Your own files: chats, settings, pictures
 
 Everything the app creates is stored on your Mac, never in this repo:
@@ -158,6 +178,8 @@ Everything the app creates is stored on your Mac, never in this repo:
   gguf/             Qwen 4's files (step 3)
   imagegen/         picture models + their Python (step 4)
   pyenv/            code sandbox libraries (step 5)
+  tts/              the natural read-aloud voice (step 6)
+  qwen4-chats/      saved Qwen 4 chat states (kept 2 days, never private chats)
   watch/            cleaned text of the documents in your watched folder (rebuilt from the folder)
   engine/           a newer model engine, if you installed one from Settings > Updates
   models-extra.json, updates.json   models you added from the list, and the last update check

@@ -1062,6 +1062,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         // Nothing the page stores (including the session cookie) is written to disk.
         cfg.websiteDataStore = .nonPersistent()
         cfg.userContentController.add(self, name: "localai")
+        // Read aloud plays the natural voice as audio by itself when a reply finishes (no click).
+        // Only the app's own page is ever shown in this window.
+        cfg.mediaTypesRequiringUserActionForPlayback = []
         let wv = AppWebView(frame: .zero, configuration: cfg)
         wv.onMenu = { [weak self] menu in self?.fixImageMenu(menu) }
         webView = wv

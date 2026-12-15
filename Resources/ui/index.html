@@ -2238,7 +2238,7 @@ function setModels(list, active, seq) {
 function refreshModels() {
   var seq = switchSeq;
   return api("GET", "/api/models").then(function (j) {
-    setModels(j.models, j.active, seq); if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
+    setModels(j.models, j.active, seq); if ("tts" in j) TTS = !!j.tts; if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
     if (j.ollamaUp !== undefined) H.ollamaUp = j.ollamaUp;
     renderModelMenu(); updateBanner(); updateStatus(); setSendState();
     var am = activeModel();
@@ -2316,7 +2316,7 @@ function selectModel(id, quiet) {
   switching = true; ACTIVE = id; S.model = id; applySettings(); closeModelMenu();
   return api("POST", "/api/select", { model: id }).then(function (j) {
     if (seq !== switchSeq) return;
-    switching = false; setModels(j.models, j.active); applySettings(); if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
+    switching = false; setModels(j.models, j.active); applySettings(); if ("tts" in j) TTS = !!j.tts; if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
     var am = activeModel();
     if (!quiet) toast(am.installed ? "Switched to " + am.label + (prevLoaded ? " · " + shortOf(prev) + " unloaded from RAM" : "") : am.label + " needs downloading first");
     setTimeout(health, 1500);
@@ -2656,7 +2656,7 @@ var FEATURES = [
     ["Compare models", "The other model answers the same question; both show side by side and you keep the better one.", "Compare button under the last reply"],
     ["Prompt shortcuts", "Save prompts you reuse, then type / and the name to drop one in.", "Settings, Prompts", "prompts"],
     ["Switch chats during a reply", "Open other chats while an answer is still being written. The busy chat shows pulsing dots.", "Sidebar"],
-    ["Read aloud", "Hear any reply in your Mac's voice, or have every reply read out.", "Speaker under a reply; Settings, Voice & shortcuts", "voice"],
+    ["Read aloud", "Hear any reply in a natural voice made on your Mac (Kokoro, e.g. Fable), or the Mac's own voice; or have every reply read out.", "Speaker under a reply; Settings, Voice & shortcuts", "voice"],
     ["Dictation", "Talk instead of typing, recognized on this Mac.", "Mic button, or ⌘⇧M", "voice"],
     ["Talk mode", "Hands-free: speak, hear the answer, speak again. Esc stops.", "+ menu under the message box"],
     ["Quick ask from anywhere", "Press Control-Option-A in any app for a small box that starts a new chat here.", "Settings, Voice & shortcuts", "voice"],
@@ -2776,6 +2776,10 @@ var SECTIONS = [
     { k: "usage", type: "seg", label: "Performance & usage", desc: "Token counts and speed under each reply.", opts: [["off", "Off"], ["compact", "Compact"], ["full", "Full"]] }
   ] },
   { id: "voice", label: "Voice & shortcuts", lead: "Talking to Local AI, hearing its answers, and reaching it from anywhere on your Mac.", items: [
+    { k: "voice_engine", type: "seg", tts: true, label: "Read-aloud voice", desc: "Natural is Kokoro, a lifelike voice made on this Mac (nothing goes online). Mac voice is the built-in one from System Settings.", opts: [["kokoro", "Natural"], ["mac", "Mac voice"]] },
+    { k: "kokoro_voice", type: "select", tts: true, natural: true, label: "Natural voice", desc: "Fable is the younger British voice from your videos.", opts: [["bm_fable", "Fable (British, male)"], ["bm_george", "George (British, male)"], ["bm_lewis", "Lewis (British, male)"], ["bm_daniel", "Daniel (British, male)"], ["bf_emma", "Emma (British, female)"], ["af_heart", "Heart (American, female)"], ["af_bella", "Bella (American, female)"], ["am_michael", "Michael (American, male)"]] },
+    { k: "kokoro_speed", type: "range", tts: true, natural: true, label: "Speaking speed", min: 0.7, max: 1.4, step: 0.05, fmt: function (v) { return (+v).toFixed(2) + "×"; } },
+    { type: "button", tts: true, natural: true, label: "Hear a sample", desc: "Reads one sentence in the chosen voice.", btn: "Play", action: function () { stopSpeaking(); speakingId = "sample"; kokoroSpeak("Hi, this is how your replies will sound when Local AI reads them aloud.", "sample"); } },
     { k: "speak_replies", type: "toggle", label: "Read replies aloud", desc: "Every reply is read out loud with your Mac's voice when it finishes. Each reply also has a speaker button. Pick the voice in System Settings › Accessibility › Spoken Content." },
     { k: "voice_auto_send", type: "toggle", label: "Send after dictation", desc: "When you stop talking, the message sends itself. Off means it waits in the box so you can check it first. The mic button and ⌘⇧M start dictation; it is recognized on this Mac by Apple's speech engine." },
     { k: "quick_ask", type: "toggle", label: "Quick ask from anywhere", desc: "While Local AI is open, press Control-Option-A in any app to get a small box. Type a question, press Return, and it starts a new chat here." },
@@ -2856,6 +2860,8 @@ function renderSection() {
   sec.items.forEach(function (it) {
     if (it.classic && S.look !== "classic") return;        // e.g. color themes belong to the Classic look
     if (it.calm && S.look === "classic") return;
+    if (it.tts && !TTS) return;                             // the natural voice isn't installed
+    if (it.natural && S.voice_engine === "mac") return;
     var row = document.createElement("div");
     row.className = "row" + (it.type === "textarea" ? " stack" : "");
     var lbl = '<div class="lbl"><b>' + (it.label || "") + "</b>" + (it.desc ? "<small>" + it.desc + "</small>" : "") + "</div>";
@@ -2935,10 +2941,11 @@ function renderSection() {
       inp.oninput = function () { var v = +inp.value; out.textContent = it.fmt(v); rangePct(inp); setSetting(it.k, v); };
     } else if (it.type === "select") {
       ctl = document.createElement("select");
-      it.opts.forEach(function (o) { var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; if (+S[it.k] === o[0]) op.selected = true; ctl.appendChild(op); });
-      if (!it.opts.some(function (o) { return o[0] === +S[it.k]; })) { var op = document.createElement("option"); op.value = S[it.k]; op.textContent = String(S[it.k]); op.selected = true; ctl.appendChild(op); }
+      var isText = typeof it.opts[0][0] === "string", cv = function (v) { return isText ? String(v) : +v; };   // text choices (voice names) stay text
+      it.opts.forEach(function (o) { var op = document.createElement("option"); op.value = o[0]; op.textContent = o[1]; if (cv(S[it.k]) === o[0]) op.selected = true; ctl.appendChild(op); });
+      if (!it.opts.some(function (o) { return o[0] === cv(S[it.k]); })) { var op = document.createElement("option"); op.value = S[it.k]; op.textContent = String(S[it.k]); op.selected = true; ctl.appendChild(op); }
       ctl.onchange = function () {
-        setSetting(it.k, +ctl.value);
+        setSetting(it.k, cv(ctl.value));
         if (it.k === "auto_delete_days" && +ctl.value) toast("Chats untouched for " + ctl.options[ctl.selectedIndex].textContent.replace("After ", "") + " will be deleted");
       };
     } else if (it.type === "model") {
@@ -3702,7 +3709,58 @@ var IMAGE_PROMPT = "Describe this image.";
 var DOC_PROMPT = "Summarize this document.";
 
 /* ---------- read aloud ---------- */
-var speakingId = null;
+var speakingId = null, TTS = false, kq = null;
+// Natural voice (Kokoro, on this Mac): the reply is spoken a few sentences at a time; the next
+// piece is made while the current one plays. Any failure falls back to the Mac's own voice.
+function ttsChunks(txt) {
+  var parts = String(txt).match(/[^.!?…]+(?:[.!?…]+["')\]]*|$)\s*/g) || [txt], out = [], cur = "";
+  parts.forEach(function (p) {
+    if (cur && (cur + p).length > (out.length ? 360 : 160)) { out.push(cur.trim()); cur = ""; }    // a short first piece starts sooner
+    cur += p;
+    while (cur.length > 1100) { out.push(cur.slice(0, 1100)); cur = cur.slice(1100); }
+  });
+  if (cur.trim()) out.push(cur.trim());
+  return out.filter(function (x) { return /[A-Za-z0-9]/.test(x); });
+}
+function stopKokoro() { if (kq) { kq.dead = true; if (kq.audio) { try { kq.audio.pause(); } catch (e) {} } kq = null; } }
+function kokoroSpeak(txt, id, opts) {
+  stopKokoro();
+  var job = { id: id, chunks: ttsChunks(txt), i: 0, cache: {}, dead: false };
+  kq = job;
+  function get(n) {
+    if (n >= job.chunks.length) return Promise.resolve(null);
+    if (!job.cache[n]) job.cache[n] = fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: job.chunks[n], voice: (opts && opts.voice) || S.kokoro_voice, speed: S.kokoro_speed }) })
+      .then(function (r) { if (!r.ok) throw new Error("voice " + r.status); return r.blob(); });
+    return job.cache[n];
+  }
+  function finish() {
+    if (kq !== job) return;
+    kq = null;
+    if (speakingId === id) { speakingId = null; refreshSpeak(); voiceListenAgain(); }
+  }
+  function fallback() {                    // the rest in the Mac's voice
+    if (job.dead || kq !== job) return;
+    var rest = job.chunks.slice(job.i).join(" "); kq = null;
+    if (NATIVE && rest && native({ cmd: "speak", text: rest, id: id })) return;
+    finish();
+  }
+  function next() {
+    if (job.dead || kq !== job) return;
+    if (job.i >= job.chunks.length) return finish();
+    var n = job.i;
+    get(n).then(function (blob) {
+      if (job.dead || kq !== job) return;
+      get(n + 1).catch(function () {});
+      var url = URL.createObjectURL(blob), a = new Audio(url);
+      job.audio = a;
+      a.onended = function () { URL.revokeObjectURL(url); job.i++; next(); };
+      a.onerror = function () { URL.revokeObjectURL(url); fallback(); };
+      a.play().catch(function () { URL.revokeObjectURL(url); fallback(); });
+    }).catch(fallback);
+  }
+  next();
+}
 function speechText(src) {
   return String(src || "").replace(/```[\s\S]*?(```|$)/g, " (code block) ").replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#{1,6}\s+/gm, "").replace(/^\s*([-+*]|\d+[.)])\s+/gm, "")
@@ -3713,6 +3771,7 @@ function speak(m) {
   if (!m.ts) m.ts = Date.now();          // older replies get a stable id so the stop state can show
   var id = String(m.ts);
   speakingId = id;
+  if (TTS && S.voice_engine !== "mac") { kokoroSpeak(txt, id); refreshSpeak(); return; }
   if (NATIVE) { if (!native({ cmd: "speak", text: txt, id: id })) { speakingId = null; return toast("Read aloud isn't available right now", "err"); } }
   else if (window.speechSynthesis) {
     speechSynthesis.cancel();
@@ -3725,6 +3784,7 @@ function speak(m) {
 function stopSpeaking() {
   if (!speakingId) return;
   speakingId = null;
+  stopKokoro();
   if (NATIVE) native({ cmd: "stopSpeak" }); else if (window.speechSynthesis) speechSynthesis.cancel();
   refreshSpeak();
 }
@@ -4990,7 +5050,7 @@ $("#pullBtn").onclick = function () { pullModel(ACTIVE); };
 
 /* ------------------------------------------------------------ boot */
 api("GET", "/api/settings").then(function (j) {
-  S = j.settings; rememberSaved(S); if (j.runner) RUNNER = j.runner; setModels(j.models, j.active); H.ollamaUp = !!j.ollamaUp; if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
+  S = j.settings; rememberSaved(S); if (j.runner) RUNNER = j.runner; setModels(j.models, j.active); H.ollamaUp = !!j.ollamaUp; if ("tts" in j) TTS = !!j.tts; if ("imagegen" in j) { IMAGEGEN = !!j.imagegen; IMAGEEDIT = IMAGEGEN && !!j.imageedit; $("#picChip").hidden = !IMAGEGEN; }
   if (NATIVE) native({ cmd: "loginState" });          // "Open at login" may have been changed in System Settings
   if (NATIVE) native({ cmd: "thermal" });            // the Mac's heat level now; changes arrive as "thermal" events
   if (S.update_check === "weekly") api("GET", "/api/updates").then(function (u) {

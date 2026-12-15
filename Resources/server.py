@@ -410,6 +410,9 @@ DEFAULTS = {
     "zoom": 1.0,
     "rail": {"order": [], "colors": {}},   # Plugin rail: icon order + colors
     "speak_replies": False,    # read every reply aloud
+    "voice_engine": "kokoro",  # kokoro (natural voice, when installed) | mac (the Mac's own voice)
+    "kokoro_voice": "bm_fable",
+    "kokoro_speed": 1.05,
     "auto_preview": True,      # open the Preview panel when a reply contains a finished app
     "auto_run": True,          # run python blocks by themselves and send the output back to the model
     "auto_fix": True,          # when a previewed app shows an error, send it to the model to fix (a few tries)
@@ -443,6 +446,7 @@ DEFAULTS = {
 
 LIMITS = {
     "run_seconds": (10, 600),
+    "kokoro_speed": (0.7, 1.4),
     "num_ctx": (2048, 262144),
     "temperature": (0.0, 2.0),
     "top_p": (0.05, 1.0),
@@ -459,6 +463,8 @@ CHOICES = {
     "update_check": ("off", "weekly"),
     "theme": ("dark", "light", "system"),
     "look": ("calm", "classic"),
+    "voice_engine": ("kokoro", "mac"),
+    "kokoro_voice": ("bm_fable", "bm_george", "bm_lewis", "bm_daniel", "bf_emma", "af_heart", "af_bella", "am_michael"),
     "calm_accent": ("clay", "blue", "green", "purple", "pink", "teal", "gold", "gray"),
     "accent": ("rainbow", "tropical", "neon", "fiesta", "sunset", "ember", "candy", "rose", "gold",
                "forest", "mint", "ocean", "sky", "mono"),
@@ -1481,6 +1487,54 @@ def start_relay():
     return relay
 
 
+# ------------------------------------------------------------ natural voice for Read aloud (Kokoro)
+# Kokoro-82M (Apache 2.0) through kokoro-onnx, in its own Python environment in LocalAI/tts/
+# (hash-locked packages, model checked against the published SHA-256; README step 6).
+# Every piece of text is spoken by a short sealed-off run: no network, reads only that folder,
+# writes only its scratch folder. The model loads in under a second, so nothing stays in memory.
+TTS_DIR = os.path.join(DATA_DIR, "tts")
+TTS_PY = os.path.join(TTS_DIR, "venv", "bin", "python3")
+TTS_VOICES = {        # id -> (language, name shown in Settings)
+    "bm_fable": ("en-gb", "Fable (British, male)"), "bm_george": ("en-gb", "George (British, male)"),
+    "bm_lewis": ("en-gb", "Lewis (British, male)"), "bm_daniel": ("en-gb", "Daniel (British, male)"),
+    "bf_emma": ("en-gb", "Emma (British, female)"), "af_heart": ("en-us", "Heart (American, female)"),
+    "af_bella": ("en-us", "Bella (American, female)"), "am_michael": ("en-us", "Michael (American, male)"),
+}
+TTS_MAX_CHARS = 1200
+_tts_lock = threading.Lock()
+TTS_JOB = '# Speaks one piece of text with Kokoro; runs sealed off (no network, writes only to its scratch folder).\nimport json, sys, wave\nimport numpy as np\nfrom kokoro_onnx import Kokoro\nd, job, out = sys.argv[1], sys.argv[2], sys.argv[3]\nwith open(job, encoding="utf-8") as fh:\n    j = json.load(fh)\nk = Kokoro(d + "/kokoro-v1.0.onnx", d + "/voices-v1.0.bin")\ns, sr = k.create(j["text"], voice=j["voice"], speed=float(j["speed"]), lang=j["lang"])\na = (np.clip(s, -1, 1) * 32767).astype("<i2")\nw = wave.open(out, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(a.tobytes()); w.close()\nprint(json.dumps({"ok": True, "secs": round(len(s) / sr, 2)}))\n'
+
+
+def tts_ready():
+    return (os.path.isfile(TTS_PY) and os.path.isfile(os.path.join(TTS_DIR, "kokoro-v1.0.onnx"))
+            and os.path.isfile(os.path.join(TTS_DIR, "voices-v1.0.bin")))
+
+
+def speak_wav(text, voice, speed, stop=None):
+    """WAV bytes of `text` spoken by Kokoro."""
+    lang = TTS_VOICES.get(voice, TTS_VOICES["bm_fable"])[0]
+    if voice not in TTS_VOICES:
+        voice = "bm_fable"
+    text = clean_untrusted(text).strip()[:TTS_MAX_CHARS]
+    if not text:
+        raise RuntimeError("Nothing to read.")
+    with _tts_lock:                                  # one at a time: each run briefly uses ~700 MB
+        tmp = scratch("localai-tts-")
+        try:
+            job, out = os.path.join(tmp, "job.json"), os.path.join(tmp, "out-" + secrets.token_hex(6) + ".wav")
+            with open(job, "w", encoding="utf-8") as fh:
+                json.dump({"text": text, "voice": voice, "speed": max(0.7, min(1.4, float(speed))), "lang": lang}, fh)
+            r = run_sandboxed([TTS_PY, "-I", "-c", TTS_JOB, TTS_DIR, job, out], tmp, timeout=120, max_bytes=64 << 20,
+                              extra_read=TTS_DIR, private=True, stop=stop, max_mb=2000,
+                              env={"HF_HUB_OFFLINE": "1", "OMP_NUM_THREADS": "4"})
+            if r.returncode != 0 or not _regular_file(out):
+                raise RuntimeError("The voice couldn't read that.")
+            with open(out, "rb") as fh:
+                return fh.read(64 << 20)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ------------------------------------------------------------ picture maker
 # Z-Image Turbo (Alibaba, Apache 2.0), 4-bit MLX build, run by mflux in a
 # private Python 3.13 environment. Set up once by hand; see HANDOFF.md.
@@ -1600,7 +1654,7 @@ def models_report(settings):
             "added": bool(m.get("added")),
             "warming": _state["warming"] == mid,
         })
-    return {"models": out, "active": settings["model"], "ollamaUp": installed is not None, "imagegen": imagegen_ready(), "imageedit": imagegen_ready() and imageedit_ready()}
+    return {"models": out, "active": settings["model"], "ollamaUp": installed is not None, "imagegen": imagegen_ready(), "imageedit": imagegen_ready() and imageedit_ready(), "tts": tts_ready()}
 
 
 def unload_all(except_model=None):
@@ -5307,6 +5361,33 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except RuntimeError as exc:
                 return self._json(503, {"error": str(exc)})
+        if path == "/api/tts":
+            payload = self._body()
+            if payload is None:
+                return
+            if not tts_ready():
+                return self._json(503, {"error": "The natural voice isn't installed (README step 6)."})
+            text = payload.get("text")
+            if not isinstance(text, str) or not text.strip():
+                return self._json(400, {"error": "Nothing to read."})
+            settings = load_settings()
+            v = payload.get("voice") if payload.get("voice") in TTS_VOICES else settings["kokoro_voice"]
+            sp = payload.get("speed")
+            sp = float(sp) if isinstance(sp, (int, float)) and not isinstance(sp, bool) else settings["kokoro_speed"]
+            try:
+                data = speak_wav(text, v, sp, stop=self._client_gone)
+            except InterruptedError:
+                self.close_connection = True
+                return
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                return self._json(500, {"error": str(exc) or "The voice couldn't read that."})
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/websearch":
             payload = self._body()
             if payload is None:

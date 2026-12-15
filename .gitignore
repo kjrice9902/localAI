@@ -40,4 +40,10 @@
 /setup/qwen4/*
 !/setup/qwen4/REVISION
 !/setup/qwen4/SHA256SUMS
+!/setup/tts/
+/setup/tts/*
+!/setup/tts/requirements.lock
+!/setup/tts/constraints.txt
+!/setup/tts/SHA256SUMS
+!/setup/tts/REVISION
 .DS_Store
