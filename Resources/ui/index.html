@@ -3722,14 +3722,37 @@ function ttsChunks(txt) {
   if (cur.trim()) out.push(cur.trim());
   return out.filter(function (x) { return /[A-Za-z0-9]/.test(x); });
 }
-function stopKokoro() { if (kq) { kq.dead = true; if (kq.audio) { try { kq.audio.pause(); } catch (e) {} } kq = null; } }
+// One shared <audio> element. WebKit only lets sound play after a click or key press, so the first
+// one in the main page "unlocks" this element (a moment of silence); every later piece reuses it,
+// which lets read-aloud start by itself when a reply finishes. App previews stay locked.
+var ttsAudio = new Audio(), ttsUnlocked = false;
+function silentWav() {
+  var n = 800, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = function (o, s) { for (var i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+}
+function unlockTtsAudio() {
+  if (ttsUnlocked) return;
+  ttsUnlocked = true;
+  try { ttsAudio.src = silentWav(); var p = ttsAudio.play(); if (p && p.catch) p.catch(function () { ttsUnlocked = false; }); } catch (e) { ttsUnlocked = false; }
+}
+document.addEventListener("pointerdown", unlockTtsAudio, true);
+document.addEventListener("keydown", unlockTtsAudio, true);
+function stopKokoro() {
+  if (!kq) return;
+  kq.dead = true;
+  try { kq.ctl.abort(); } catch (e) {}            // cancels the voice work in progress (the server stops it)
+  try { ttsAudio.pause(); } catch (e) {}
+  kq = null;
+}
 function kokoroSpeak(txt, id, opts) {
   stopKokoro();
-  var job = { id: id, chunks: ttsChunks(txt), i: 0, cache: {}, dead: false };
+  var job = { id: id, chunks: ttsChunks(txt), i: 0, cache: {}, dead: false, ctl: new AbortController() };
   kq = job;
   function get(n) {
     if (n >= job.chunks.length) return Promise.resolve(null);
-    if (!job.cache[n]) job.cache[n] = fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" },
+    if (!job.cache[n]) job.cache[n] = fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, signal: job.ctl.signal,
       body: JSON.stringify({ text: job.chunks[n], voice: (opts && opts.voice) || S.kokoro_voice, speed: S.kokoro_speed }) })
       .then(function (r) { if (!r.ok) throw new Error("voice " + r.status); return r.blob(); });
     return job.cache[n];
@@ -3752,12 +3775,12 @@ function kokoroSpeak(txt, id, opts) {
     get(n).then(function (blob) {
       if (job.dead || kq !== job) return;
       get(n + 1).catch(function () {});
-      var url = URL.createObjectURL(blob), a = new Audio(url);
-      job.audio = a;
-      a.onended = function () { URL.revokeObjectURL(url); job.i++; next(); };
-      a.onerror = function () { URL.revokeObjectURL(url); fallback(); };
-      a.play().catch(function () { URL.revokeObjectURL(url); fallback(); });
-    }).catch(fallback);
+      var url = URL.createObjectURL(blob), a = ttsAudio;
+      a.onended = function () { if (kq !== job) return; URL.revokeObjectURL(url); job.i++; next(); };
+      a.onerror = function () { if (kq !== job) return; URL.revokeObjectURL(url); fallback(); };
+      a.src = url;
+      a.play().catch(function () { if (kq !== job) return; URL.revokeObjectURL(url); fallback(); });
+    }).catch(function (e) { if (e && e.name === "AbortError") return; fallback(); });
   }
   next();
 }

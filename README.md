@@ -147,7 +147,8 @@ P="$HOME/Library/Application Support/LocalAI/pyenv"
 ## 6. The natural read-aloud voice (optional, about 500 MB)
 
 Read aloud can use **Kokoro-82M** (Apache 2.0), a lifelike voice made on your Mac, through
-kokoro-onnx. Without it, the app uses the Mac's built-in voice.
+kokoro-onnx. It also installs phonemizer and espeak-ng (GPL-3.0), which turn text into
+sounds. Without it, the app uses the Mac's built-in voice.
 
 ```bash
 T="$HOME/Library/Application Support/LocalAI/tts"

@@ -1505,6 +1505,38 @@ _tts_lock = threading.Lock()
 TTS_JOB = '# Speaks one piece of text with Kokoro; runs sealed off (no network, writes only to its scratch folder).\nimport json, sys, wave\nimport numpy as np\nfrom kokoro_onnx import Kokoro\nd, job, out = sys.argv[1], sys.argv[2], sys.argv[3]\nwith open(job, encoding="utf-8") as fh:\n    j = json.load(fh)\nk = Kokoro(d + "/kokoro-v1.0.onnx", d + "/voices-v1.0.bin")\ns, sr = k.create(j["text"], voice=j["voice"], speed=float(j["speed"]), lang=j["lang"])\na = (np.clip(s, -1, 1) * 32767).astype("<i2")\nw = wave.open(out, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(a.tobytes()); w.close()\nprint(json.dumps({"ok": True, "secs": round(len(s) / sr, 2)}))\n'
 
 
+_tts_ok = {}
+
+
+def tts_files_ok():
+    """The model and voices match LocalAI/tts/SHA256SUMS (checked once per change of the files)."""
+    try:
+        sums = {}
+        with open(os.path.join(TTS_DIR, "SHA256SUMS"), encoding="utf-8") as fh:
+            for line in fh.read(4096).splitlines():
+                parts = line.split()
+                if len(parts) == 2 and re.fullmatch(r"[0-9a-f]{64}", parts[0]):
+                    sums[parts[1]] = parts[0]
+        if set(sums) != {"kokoro-v1.0.onnx", "voices-v1.0.bin"}:
+            return False
+        for name, want in sums.items():
+            path = os.path.join(TTS_DIR, name)
+            st = os.stat(path)
+            key = (name, st.st_size, st.st_mtime_ns)
+            if _tts_ok.get(name) == key:
+                continue
+            h = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(block)
+            if h.hexdigest() != want:
+                return False
+            _tts_ok[name] = key
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def tts_ready():
     return (os.path.isfile(TTS_PY) and os.path.isfile(os.path.join(TTS_DIR, "kokoro-v1.0.onnx"))
             and os.path.isfile(os.path.join(TTS_DIR, "voices-v1.0.bin")))
@@ -1515,10 +1547,18 @@ def speak_wav(text, voice, speed, stop=None):
     lang = TTS_VOICES.get(voice, TTS_VOICES["bm_fable"])[0]
     if voice not in TTS_VOICES:
         voice = "bm_fable"
-    text = clean_untrusted(text).strip()[:TTS_MAX_CHARS]
+    text = clean_untrusted(text[:TTS_MAX_CHARS * 4]).strip()[:TTS_MAX_CHARS]      # cut first: never clean megabytes
     if not text:
         raise RuntimeError("Nothing to read.")
-    with _tts_lock:                                  # one at a time: each run briefly uses ~700 MB
+    # One at a time (each run briefly uses ~700 MB). A request waits at most a minute for its turn,
+    # and one whose page has gone (Stop) by then is dropped before it starts.
+    if not _tts_lock.acquire(timeout=60):
+        raise RuntimeError("The voice is busy. Try again in a moment.")
+    try:
+        if stop and stop():
+            raise InterruptedError("stopped")
+        if not tts_files_ok():
+            raise RuntimeError("The voice files don't match their checksums, so they weren't used.")
         tmp = scratch("localai-tts-")
         try:
             job, out = os.path.join(tmp, "job.json"), os.path.join(tmp, "out-" + secrets.token_hex(6) + ".wav")
@@ -1533,6 +1573,8 @@ def speak_wav(text, voice, speed, stop=None):
                 return fh.read(64 << 20)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        _tts_lock.release()
 
 
 # ------------------------------------------------------------ picture maker
@@ -5225,6 +5267,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"settings": settings, "defaults": DEFAULTS,
                              "models": rep["models"], "active": rep["active"],
                              "ollamaUp": rep["ollamaUp"], "imagegen": rep["imagegen"], "imageedit": rep["imageedit"],
+                             "tts": rep["tts"],        # the page must know at startup, or Read aloud uses the Mac voice
                              "runner": {"libs": runner_python()[2], "mac": bool(NATIVE_KEY), "dir": WORK_DIR,
                                         "allow": allowed_names(), "safe": list(SAFE_CMDS)}})
             return
@@ -5371,7 +5414,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(text, str) or not text.strip():
                 return self._json(400, {"error": "Nothing to read."})
             settings = load_settings()
-            v = payload.get("voice") if payload.get("voice") in TTS_VOICES else settings["kokoro_voice"]
+            if len(text) > 20000:
+                return self._json(413, {"error": "That's too much text to read at once."})
+            pv = payload.get("voice")
+            v = pv if isinstance(pv, str) and pv in TTS_VOICES else settings["kokoro_voice"]
             sp = payload.get("speed")
             sp = float(sp) if isinstance(sp, (int, float)) and not isinstance(sp, bool) else settings["kokoro_speed"]
             try:
@@ -5381,6 +5427,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except (RuntimeError, subprocess.TimeoutExpired) as exc:
                 return self._json(500, {"error": str(exc) or "The voice couldn't read that."})
+            except Exception:
+                return self._json(500, {"error": "The voice couldn't read that."})
             self.send_response(200)
             self.send_header("Content-Type", "audio/wav")
             self.send_header("Content-Length", str(len(data)))
