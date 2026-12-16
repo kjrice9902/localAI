@@ -207,6 +207,7 @@ input, textarea, select { font: inherit; color: inherit; }
 .model-row.on { background: var(--active); }
 .model-row .mi { width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; flex: none; }
 #modelMenu .mi, #modelBtn .mi { display: none; }
+#welcomeSub:empty { display: none; }
 #rail { display: none !important; }      /* the icon rail was removed: its non-duplicate items live in the + menu */
 /* The + menu holds every message option; only options that are ON show as chips beside it. */
 .plus-wrap { position: relative; flex: none; }
@@ -2547,7 +2548,7 @@ function applySettings() {
   $("#brandSub").textContent = MODELS.length ? MODELS.map(function (m) { return m.short; }).join(" · ") + " · on-device" : "on-device · private";
   renderModelMenu(); updateBanner(); updateStatus(); updateMeter(); setSendState(); renderRail();
 }
-function welcomeText() { var am = activeModel(); if (S && S.auto) return "Auto: Qwen for everyday chat, Gemma for code. Running entirely on your Mac."; return am.label + (am.maker ? " by " + am.maker : "") + ", running entirely on your Mac."; }
+function welcomeText() { return ""; }      // the line under the greeting was removed (user request); private chats still get their note
 function applyPlaceholder() {
   if (!S) return;
   var am = activeModel(), i = $("#input");
