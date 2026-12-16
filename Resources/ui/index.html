@@ -929,7 +929,12 @@ function toast(text, kind) {
   setTimeout(function () { el.classList.add("out"); setTimeout(function () { el.remove(); }, 300); }, 2600);
 }
 function copyText(text, btn) {
-  function done() { if (btn) { var o = btn.innerHTML; btn.innerHTML = btn.classList.contains("icon-btn") ? "✓" : "Copied"; setTimeout(function () { btn.innerHTML = o; }, 1200); } }
+  function done() {
+    if (!btn) return;
+    if (btn._orig === undefined) btn._orig = btn.innerHTML;         // a double click must not remember "Copied" as the label
+    btn.innerHTML = btn.classList.contains("icon-btn") ? "✓" : "Copied";
+    clearTimeout(btn._t); btn._t = setTimeout(function () { btn.innerHTML = btn._orig; delete btn._orig; }, 1200);
+  }
   function fallback() {
     var ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); } catch (e) {} ta.remove(); done();
@@ -1048,7 +1053,8 @@ function guessName(lang, content) {
       break;
     }
   }
-  var e = (Object.prototype.hasOwnProperty.call(EXT, String(lang || "").toLowerCase()) && EXT[String(lang || "").toLowerCase()]) || "txt";
+  var lg = langOf(lang);
+  var e = (Object.prototype.hasOwnProperty.call(EXT, lg) && EXT[lg]) || "txt";
   return "snippet." + (e === "sh" ? "sh.txt" : e);
 }
 function saveCode(lang, content) {
@@ -1111,7 +1117,7 @@ function gatherApp(codeEl) {
   var css = [], js = [], usedCss = false, usedJs = false;
   Array.prototype.forEach.call(scope.querySelectorAll(".code"), function (c) {
     if (c === codeEl) return;
-    var l = c.querySelector(".lang").textContent.toLowerCase(), tx = c.querySelector("code").textContent;
+    var l = langOf(c.querySelector(".lang").textContent), tx = c.querySelector("code").textContent;      // the label also shows the line count
     if (l === "css") css.push(tx); else if (l === "js" || l === "javascript") js.push(tx);
   });
   if (css.length) html = html.replace(/<link\b[^>]*>/gi, function (tag) {
@@ -1338,7 +1344,7 @@ function agentBlocks(t, m) {
   var out = [], re = /```([^\n`]*)\n([\s\S]*?)```/g, x, mac = !!(t.mac && RUNNER.mac && NATIVE);
   if (!mac && !S.auto_run) return out;
   while ((x = re.exec(m.content))) {
-    var code = x[2].replace(/\n$/, ""), k = codeKind((x[1] || "").trim(), code);
+    var code = fenceBody(m.content, x.index, x[2].replace(/\n[ \t]*$/, "")), k = codeKind((x[1] || "").trim(), code);
     if (!code.trim()) continue;
     if (k === "py") out.push({ kind: "py", code: code, where: mac ? "mac" : "box" });
     else if (k === "sh" && mac) out.push({ kind: "sh", code: code, where: "mac" });
@@ -1904,8 +1910,9 @@ function takeSure(m) {
 }
 var NOTE_KEYS = ["sure", "checked", "draft", "why", "plan", "opinion"];
 function useAlt(m, n) {            // show answer n of a message; the notes of the answer shown before go away with it
-  NOTE_KEYS.forEach(function (k) { delete m[k]; });
+  NOTE_KEYS.concat(["content", "thinking", "thinkSecs", "stats", "model", "auto", "error", "stopped"]).forEach(function (k) { delete m[k]; });   // saved answers leave out empty fields
   Object.assign(m, m.alts[n]); m.alt = n;
+  if (m.content === undefined) m.content = "";
 }
 function keepNote(m, k) { var a = m.alts && m.alts[m.alt || 0]; if (a) { if (m[k] === undefined) delete a[k]; else a[k] = m[k]; } }
 function paintEffort() {
@@ -1927,7 +1934,7 @@ function wantDeep(t) {
 function wantCheck(t, m) {
   if (S.effort !== "careful" && S.effort !== "deep") return false;
   if (!m.content || m.content.length < 40 || m.picture) return false;
-  if (/```\s*(html|edit|svg|python|bash|sh)\b/i.test(m.content) || (appVers(t).length && m.content.indexOf("```") >= 0)) return false;   // apps and code that is about to run have their own checks
+  if (/```[ \t]*(html|edit|svg|python|bash|sh)\b/i.test(m.content) || (appVers(t).length && m.content.indexOf("```") >= 0)) return false;   // apps and code that is about to run have their own checks
   return true;
 }
 function stageCall(body, signal) {
@@ -1969,8 +1976,10 @@ function lookItUp() {
   if (!u || !u.content) return;
   if (agent) return toast("Wait for the code to finish running");
   if (streaming || compacting || switching) return toast(busyMsg());
+  var inp = $("#input");
+  if (inp.value.trim() || pending.length) return toast("Send or clear the message you are writing first");
   if (!t.web) { t.web = true; refreshRunChips(); }
-  var inp = $("#input"); inp.value = u.content.slice(0, 4000); autosize(); send();
+  inp.value = u.content.slice(0, 4000); autosize(); send();
 }
 function secondOpinion() {
   if (agent) return toast("Wait for the code to finish running");
@@ -2251,7 +2260,7 @@ function modelByRoute(r) {
   return all.filter(function (m) { return m.added && m.installed; })[0] || all.filter(function (m) { return m.installed; })[0] || MODELS.filter(function (m) { return m.installed; })[0] || all[0];      // a newer model you added and downloaded takes over that job
 }
 var CODE_RE = new RegExp([
-  "```", "=>", "\\bdef \\w+\\(", "^\\s*(import|from|const|let|var|function|#include)\\s",
+  "```", "=>", "\\bdef \\w+\\(", "^[ \\t]*(import|from|const|let|var|function|#include)\\s",
   "\\b(code|coding|coder|script|scripts|function|functions|debug|debugging|bug|bugs|compile|compiler|syntax|regex|refactor)\\b",
   "\\b(python|javascript|typescript|node\\.?js|html|css|swift|swiftui|kotlin|java|c\\+\\+|c#|rust|golang|sql|bash|zsh|powershell|php|ruby)\\b",
   "\\b(terminal|command line|api|json|yaml|npm|pip|git|github|repo|xcode|localhost|stack ?trace|traceback|exception|segfault|algorithm|array|variable|website|web app|webpage)\\b",
@@ -2429,12 +2438,20 @@ document.addEventListener("keydown", function (e) {
 function inline(s) {
   var codes = [];
   s = s.replace(/`([^`\n]+)`/g, function (m, c) { codes.push("<code>" + c + "</code>"); return "\u0000" + (codes.length - 1) + "\u0000"; });
-  s = s.replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)/g, function (m, t, u) { codes.push('<a class="lnk" title="' + u.replace(/"/g, "&quot;") + '">' + t + "</a>"); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  function back(x) { return x.replace(/\u0000(\d+)\u0000/g, function (m, i) { return codes[+i] === undefined ? "" : codes[+i]; }); }
+  s = s.replace(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]{1,2000})\)/g, function (m, t, u) { codes.push('<a class="lnk" title="' + u.replace(/"/g, "&quot;") + '">' + back(t).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>") + "</a>"); return "\u0000" + (codes.length - 1) + "\u0000"; });
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
        .replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
-       .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, "$1<em>$2</em>")
+       .replace(/(^|[^*\w])\*(?=\S)([^*\n]*[^*\s])\*(?!\w)/g, "$1<em>$2</em>")      // "5 * 12 * 3" is arithmetic, not italics
        .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
-  return s.replace(/\u0000(\d+)\u0000/g, function (m, i) { return codes[+i]; });
+  return back(s);
+}
+function langOf(label) { return String(label || "").toLowerCase().trim().split(/[\s:{,\u00b7]/)[0]; }     // "css · 12 lines" -> "css"
+// Code fenced inside a list is indented with the list; take that indent off so it runs and copies as written.
+function fenceBody(src, at, body) {
+  var ls = src.lastIndexOf("\n", at - 1) + 1, ind = src.slice(ls, at);
+  if (!ind || /[^ \t]/.test(ind)) return body;
+  return body.split("\n").map(function (l) { return l.indexOf(ind) === 0 ? l.slice(ind.length) : l.replace(/^[ \t]+$/, ""); }).join("\n");
 }
 function blocks(text, depth) {
   depth = depth || 0;
@@ -2446,7 +2463,7 @@ function blocks(text, depth) {
     if (!ln.trim()) { flush(); i++; continue; }
     if (reHr.test(ln)) { flush(); out.push("<hr>"); i++; continue; }
     if ((m = ln.match(reH))) { flush(); var lv = m[1].length; out.push("<h" + Math.min(lv, 4) + ">" + inline(m[2]) + "</h" + Math.min(lv, 4) + ">"); i++; continue; }
-    if (ln.indexOf("|") >= 0 && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+    if (ln.indexOf("|") >= 0 && i + 1 < lines.length && lines[i + 1].length < 2000 && /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(lines[i + 1].trim())) {
       flush();
       var cells = function (l) { return l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (c) { return inline(c.trim()); }); };
       var h = cells(ln), rows = []; i += 2;
@@ -2457,7 +2474,7 @@ function blocks(text, depth) {
     }
     if (reUl.test(ln) || reOl.test(ln)) {
       flush();
-      var ordered = !reUl.test(ln), items = [];
+      var ordered = !reUl.test(ln), items = [], first = ordered ? +((/^\s*(\d{1,9})/.exec(ln) || [0, 1])[1]) : 1;
       while (i < lines.length && lines[i].trim()) {
         var l2 = lines[i], mm = l2.match(ordered ? reOl : reUl);
         if (mm) items.push(mm[1]);
@@ -2467,7 +2484,7 @@ function blocks(text, depth) {
         if (i < lines.length && !lines[i].trim() && i + 1 < lines.length && (ordered ? reOl : reUl).test(lines[i + 1])) i++;
       }
       var tag = ordered ? "ol" : "ul";
-      out.push("<" + tag + ">" + items.map(function (it) { return "<li>" + inline(it) + "</li>"; }).join("") + "</" + tag + ">");
+      out.push("<" + tag + (ordered && first > 1 ? ' start="' + first + '"' : "") + ">" + items.map(function (it) { return "<li>" + inline(it) + "</li>"; }).join("") + "</" + tag + ">");
       continue;
     }
     if (depth < 12 && (m = ln.match(reQ))) {
@@ -2486,7 +2503,7 @@ function md(src) {
   var re = /```([^\n`]*)\n?([\s\S]*?)(?:```|$)/g, out = "", last = 0, m;
   while ((m = re.exec(src))) {
     out += blocks(esc(src.slice(last, m.index)));
-    var lang = (m[1] || "").trim() || "code", body = m[2].replace(/\n$/, "");
+    var lang = (m[1] || "").trim() || "code", body = fenceBody(src, m.index, m[2].replace(/\n[ \t]*$/, ""));
     var done = /```$/.test(m[0]), kind = done && body ? codeKind(lang, body) : "";      // only finished blocks can be run
     // Folded code: just a one-line bar ("html · 214 lines") until you click Show code.
     // Your choice per block is kept while the reply is still being written.
@@ -3031,14 +3048,24 @@ function saveThread(t, isRetry, keepTime) {
   if (deletedIds[t.id]) return Promise.resolve();
   if (!keepTime) t.updated = Date.now();
   unsaved[t.id] = t;
-  return api("PUT", "/api/threads/" + t.id, t).then(function () { if (unsaved[t.id] === t) delete unsaved[t.id]; return refreshList(); })
+  return api("PUT", "/api/threads/" + t.id, t).then(function () { if (unsaved[t.id] === t && !(streaming && streamThread === t)) delete unsaved[t.id]; return refreshList(); })
     .catch(function (e) {
       if (!isRetry && !/deleted/.test(e.message)) return new Promise(function (r) { setTimeout(r, 1500); }).then(function () { return saveThread(t, true, keepTime); });
       if (/deleted/.test(e.message)) delete unsaved[t.id];
       toast("Couldn't save thread: " + e.message, "err");
     });
 }
-function refreshList() { return api("GET", "/api/threads").then(function (j) { threads = j.threads || []; renderList(); }); }
+function refreshList() {
+  return api("GET", "/api/threads").then(function (j) {
+    threads = j.threads || [];
+    // A new chat that is not on disk yet (its first reply is still arriving) must not vanish from the list.
+    var have = {}; threads.forEach(function (x) { have[x.id] = 1; });
+    Object.keys(unsaved).map(function (k) { return unsaved[k]; }).concat(streamThread ? [streamThread] : []).forEach(function (u) {
+      if (u && u.id && !u.private && !have[u.id] && !deletedIds[u.id] && u.messages && u.messages.length) { have[u.id] = 1; threads.unshift({ id: u.id, title: u.title, updated: u.updated || Date.now(), model: u.model, top: !!u.top, project: u.project }); }
+    });
+    renderList();
+  });
+}
 function groupOf(ts) {
   var d = new Date(ts), now = new Date(), day = 864e5;
   var start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -3091,7 +3118,7 @@ function renderList() {
         setTimeout(function () { if (el.isConnected) { el.classList.remove("confirm"); del.innerHTML = ICON.trash; } }, 3000);
         return;
       }
-      if ((streaming && streamThread && streamThread.id === t.id) || (compacting && cur && cur.id === t.id)) return toast("Wait for this chat's reply to finish, then delete it");
+      if ((streaming && streamThread && streamThread.id === t.id) || ((compacting || switching) && cur && cur.id === t.id)) return toast("Wait for this chat's reply to finish, then delete it");
       deletedIds[t.id] = true;
       api("DELETE", "/api/threads/" + t.id).then(function () {
         refreshSearch();
@@ -3379,7 +3406,7 @@ function startEdit(w, m) {
   acts.querySelector(".btn.primary").onclick = submit;
   acts.querySelector(".btn:not(.primary)").onclick = cancel;
   ta.onkeydown = function (e) {
-    if (e.isComposing) return;                     // Enter that confirms a typed accent or Asian character
+    if (e.isComposing || e.keyCode === 229) return;  // Enter that confirms a typed accent or Asian character
     if (e.key === "Escape") { e.preventDefault(); cancel(); }
     else if (e.key === "Enter" && (e.metaKey || e.ctrlKey || (S.send_key === "enter" && !e.shiftKey && !e.altKey))) { e.preventDefault(); submit(); }
   };
@@ -3555,7 +3582,7 @@ function renderCtxMenu() {
     : "Plenty of room.";
   box.appendChild(tip);
   var acts = el("div", "ctx-acts");
-  [["Compact now", function () { if (streaming || compacting || switching) return toast(busyMsg()); if (cur.messages.length > 2) compact(cur, true); else toast("This chat is too short to compact"); }],
+  [["Compact now", function () { if (agent) return toast("Wait for the code to finish running"); if (streaming || compacting || switching) return toast(busyMsg()); if (cur.messages.length > 2) compact(cur, true); else toast("This chat is too short to compact"); }],
    ["New chat", function () { startNew(); }],
    ["Window size…", function () { openSettings("model"); }]
   ].forEach(function (a) { var b = el("button", "btn", a[0]); b.onclick = function () { box.classList.remove("show"); a[1](); }; acts.appendChild(b); });
@@ -3596,7 +3623,10 @@ function buildMessages(t) {
   }
   return out;
 }
-function canSend() { return !!(H.ollamaUp && activeModel().installed); }
+function canSend() {
+  // In Auto a message goes to whichever model is installed, so one missing model must not lock the Send button.
+  return !!(H.ollamaUp && (activeModel().installed || (S && S.auto && MODELS.some(function (m) { return m.installed; }))));
+}
 function setSendState() {
   var b = $("#sendBtn");
   if (agent && agent.t === cur && !streaming) { b.classList.add("stop"); b.innerHTML = ICON.stop; b.title = "Stop the code that's running (Esc)"; b.disabled = false; return; }
@@ -3720,7 +3750,7 @@ function ttsChunks(txt) {
     while (cur.length > 1100) { out.push(cur.slice(0, 1100)); cur = cur.slice(1100); }
   });
   if (cur.trim()) out.push(cur.trim());
-  return out.filter(function (x) { return /[A-Za-z0-9]/.test(x); });
+  return out.filter(function (x) { return /[^\s.!?\u2026"'()\[\]\-]/.test(x); });
 }
 // One shared <audio> element. WebKit only lets sound play after a click or key press, so the first
 // one in the main page "unlocks" this element (a moment of silence); every later piece reuses it,
@@ -3766,7 +3796,7 @@ function kokoroSpeak(txt, id, opts) {
     if (job.dead || kq !== job) return;
     var rest = job.chunks.slice(job.i).join(" "); kq = null;
     if (NATIVE && rest && native({ cmd: "speak", text: rest, id: id })) return;
-    finish();
+    if (speakingId === id) { speakingId = null; refreshSpeak(); voiceListenAgain(); }
   }
   function next() {
     if (job.dead || kq !== job) return;
@@ -3794,7 +3824,9 @@ function speak(m) {
   if (!m.ts) m.ts = Date.now();          // older replies get a stable id so the stop state can show
   var id = String(m.ts);
   speakingId = id;
-  if (TTS && S.voice_engine !== "mac") { kokoroSpeak(txt, id); refreshSpeak(); return; }
+  // The natural voices are English: text that is mostly another alphabet is read by the Mac's voice instead.
+  var latin = (txt.match(/[A-Za-z]/g) || []).length, other = (txt.match(/[^\x00-\u024f\s\d.,!?;:'"()\-\u2010-\u203a]/g) || []).length;
+  if (TTS && S.voice_engine !== "mac" && latin >= other) { kokoroSpeak(txt, id); refreshSpeak(); return; }
   if (NATIVE) { if (!native({ cmd: "speak", text: txt, id: id })) { speakingId = null; return toast("Read aloud isn't available right now", "err"); } }
   else if (window.speechSynthesis) {
     speechSynthesis.cancel();
@@ -4359,7 +4391,7 @@ function renderHeatMenu() {
   tip.textContent = heat.reasons && heat.reasons.length ? heat.reasons.map(function (r) { return r.tip; }).join(" ") : "All good. Nothing needs doing.";
   box.appendChild(tip);
   var acts = document.createElement("div"); acts.className = "heat-acts";
-  [["Compact this chat", function () { if (streaming || compacting || switching) return toast(busyMsg()); if (cur && cur.messages.length > 2) compact(cur, true); else toast("This chat is too short to compact"); }],
+  [["Compact this chat", function () { if (agent) return toast("Wait for the code to finish running"); if (streaming || compacting || switching) return toast(busyMsg()); if (cur && cur.messages.length > 2) compact(cur, true); else toast("This chat is too short to compact"); }],
    ["New chat", function () { startNew(); }],
    ["Free RAM", function () { if (streaming || compacting || switching) return toast(busyMsg()); api("POST", "/api/unload").then(function () { toast("Model unloaded from RAM"); refreshModels(); }).catch(function (e) { toast("Couldn't free RAM: " + e.message, "err"); }); }],
    ["Restart app", function () { if (streaming || compacting) return toast("Wait for the reply to finish, then restart"); if (NATIVE) { window.__localaiFlush().then(function () { native({ cmd: "restart" }); }); } else location.reload(); }]
@@ -4597,7 +4629,8 @@ function send() {
     var tm = modelById(target);
     toast(pinned ? "Pinned chat: switching to " + tm.short : "Auto: switching to " + tm.short + (tm.route === "code" ? " for code" : " for chat"));
     selectModel(target, true).then(function () {
-      if (ACTIVE === target && !switching) proceed();
+      if (ACTIVE === target && !switching && t === cur && !deletedIds[t.id]) proceed();
+      else if (t !== cur || deletedIds[t.id]) { /* the chat was left or deleted during the switch: nothing to send */ }
       else { inp.value = autoText ? "" : text; autosize(); pending = atts; renderAttach(); }   // the switch failed: give the message back
     });
     return;
@@ -4715,6 +4748,7 @@ function retry() {
   if (last && last.role === "assistant" && last.picture && IMAGEGEN && (!last.editOf || IMAGEEDIT)) {
     return runDraw(t, last.prompt || "", last.editOf, false, last.asked);    // a new version below; this one stays
   }
+  if (last && last.role === "assistant" && last.picture) return toast("The picture maker isn't available right now, so this picture can't be drawn again");
   if (!canSend()) { updateBanner(); return toast(H.ollamaUp ? "Download " + activeModel().label + " first" : "The model server isn't ready yet", "err"); }
   if (last && last.role === "assistant") {
     // Keep the answer(s) so far; the new one is added next to them.
@@ -4876,10 +4910,12 @@ function autoTitle(t, q, a) {
   api("POST", "/api/complete", { model: ACTIVE, messages: [{ role: "user", content: "Write a short title (3 to 6 words) for a chat that starts like this. Reply with only the title, no quotes or punctuation at the end.\n\nUser: " + q.slice(0, 800) + "\n\nAssistant: " + a.slice(0, 400) }] }, 900000)
     .then(function (j) {
       var s = (j.content || "").split("\n")[0].replace(/^["'*#\s]+|["'*.\s]+$/g, "").slice(0, 60);
+      t = liveThread(t.id) || t;         // the chat may have been reopened meanwhile: that copy is the one on screen
+      t.titled = true;
       if (s && t.title === before) { t.title = s; if (t === cur) $("#title").textContent = s; refreshSearch(); return saveThread(t); }
       if (!s) t.titled = false;
     }).catch(function () { t.titled = false; })
-    .then(function () { if (!streaming && !compacting && overThreshold(t, 0)) compact(t); });
+    .then(function () { t = liveThread(t.id) || t; if (!streaming && !compacting && overThreshold(t, 0)) compact(t); });
 }
 
 /* ------------------------------------------------------------ composer */
@@ -4904,7 +4940,7 @@ $("#input").addEventListener("focus", function () { $("#composer").classList.add
 $("#input").addEventListener("blur", function () { $("#composer").classList.remove("focus"); });
 $("#input").addEventListener("keydown", function (e) {
   if (slashKey(e)) return;
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
   if (!S) return;
   var mod = e.metaKey || e.ctrlKey;
   if (S.send_key === "enter") {

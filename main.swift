@@ -709,7 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let bundled = Bundle.main.resourceURL!.appendingPathComponent("bin/ollama").path
         // The copy inside the app, or a newer one the user installed from Settings > Updates (kept in the app's
         // data folder and used only if Ollama's own signature is on every part of it). Never one found elsewhere.
-        let newer = installedEngine()
+        let newer = skipInstalledEngine ? nil : installedEngine()
         usingInstalledEngine = newer != nil
         engineStarted = Date()
         let candidates = [newer ?? bundled]
@@ -722,7 +722,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
+    /// Puts a finished temporary file at `dest`, replacing what is there. The old file is only gone once the
+    /// new one is in place. Works when `dest` is on another disk (an external drive), where a plain swap fails.
+    static func putFile(_ tmp: URL, at dest: URL) throws {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: dest.path) { try fm.moveItem(at: tmp, to: dest); return }
+        do {
+            _ = try fm.replaceItemAt(dest, withItemAt: tmp)
+        } catch {
+            let side = dest.deletingLastPathComponent().appendingPathComponent(".localai-\(UUID().uuidString).tmp")
+            do {
+                try fm.copyItem(at: tmp, to: side)
+                _ = try fm.replaceItemAt(dest, withItemAt: side)
+                try? fm.removeItem(at: tmp)
+            } catch {
+                try? fm.removeItem(at: side)
+                throw error
+            }
+        }
+    }
+
     // MARK: a newer engine installed by the user
+    var skipInstalledEngine = false          // set when the installed engine stopped right after starting (this launch only)
     static let engineRule = "anchor apple generic and certificate leaf[subject.OU] = \"3MU9H2V9Y9\""   // Ollama's Apple developer team
     var usingInstalledEngine = false
     var engineStarted = Date()
@@ -843,6 +864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             // The engine the user installed stopped right after starting: go back to the built-in one for good.
             NSLog("LocalAI: the installed engine stopped right away; going back to the built-in one")
             try? FileManager.default.removeItem(at: supportDir.appendingPathComponent("engine/current.json"))
+            skipInstalledEngine = true       // even if that file could not be removed, don't pick the same engine again
             startOllama()
             return
         }
@@ -1062,6 +1084,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         // Nothing the page stores (including the session cookie) is written to disk.
         cfg.websiteDataStore = .nonPersistent()
         cfg.userContentController.add(self, name: "localai")
+        // Nothing in the app uses WebRTC, and the preview's "no connections" rule does not cover it: take it away
+        // in every frame, so an app the model wrote can't use it to send anything off the Mac.
+        cfg.userContentController.addUserScript(WKUserScript(
+            source: "try{['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCSessionDescription','RTCIceCandidate'].forEach(function(k){try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false});}catch(e){}});}catch(e){}",
+            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         let wv = AppWebView(frame: .zero, configuration: cfg)
         wv.onMenu = { [weak self] menu in self?.fixImageMenu(menu) }
         webView = wv
@@ -1332,8 +1359,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         // direction-flipping characters, or with padding that pushes lines out of view.
         let hidden = code.unicodeScalars.contains { u in
             let v = u.value
-            return (v < 32 && v != 10 && v != 9) || (v >= 0x7f && v <= 0x9f) || v == 0xad || (v >= 0x200b && v <= 0x200f)
-                || (v >= 0x2028 && v <= 0x202e) || (v >= 0x2060 && v <= 0x206f) || v == 0xfeff || (v >= 0xe0000 && v <= 0xe0fff)
+            if (v < 32 && v != 10 && v != 9) || (v >= 0x7f && v <= 0x9f) || v == 0xad || (v >= 0x200b && v <= 0x200f)
+                || (v >= 0x2028 && v <= 0x202e) || (v >= 0x2060 && v <= 0x206f) || v == 0xfeff || (v >= 0xe0000 && v <= 0xe0fff) { return true }
+            // Any other blank that is not a plain space (wide and no-break spaces, blank "letters"): they can fill
+            // the window with empty rows and push the real command out of view.
+            if v == 0x115f || v == 0x1160 || v == 0x3164 || v == 0xffa0 || v == 0x2800 { return true }
+            switch u.properties.generalCategory {
+            case .spaceSeparator: return v != 0x20
+            case .lineSeparator, .paragraphSeparator, .format: return true
+            default: return false
+            }
         }
         let padded = code.range(of: "\n[ \t]*\n[ \t]*\n[ \t]*\n[ \t]*\n", options: .regularExpression) != nil
             || code.range(of: "[ \t]{200,}", options: .regularExpression) != nil
@@ -1520,11 +1555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 if let tmp = tmp, (resp as? HTTPURLResponse)?.statusCode == 200 {
                     do {
                         // Swap in the new file; the old backup is only gone once the new one is in place.
-                        if FileManager.default.fileExists(atPath: dest.path) {
-                            _ = try FileManager.default.replaceItemAt(dest, withItemAt: tmp)
-                        } else {
-                            try FileManager.default.moveItem(at: tmp, to: dest)
-                        }
+                        try Self.putFile(tmp, at: dest)
                         ok = true
                         message = "Backup saved to \(dest.path)"
                     } catch { message = "Couldn't save the backup: \(error.localizedDescription)" }
@@ -1700,11 +1731,7 @@ extension AppDelegate: WKDownloadDelegate {
     func downloadDidFinish(_ download: WKDownload) {
         guard let (tmp, dest) = downloadDest.removeValue(forKey: ObjectIdentifier(download)) else { return }
         do {
-            if FileManager.default.fileExists(atPath: dest.path) {
-                _ = try FileManager.default.replaceItemAt(dest, withItemAt: tmp)
-            } else {
-                try FileManager.default.moveItem(at: tmp, to: dest)
-            }
+            try Self.putFile(tmp, at: dest)
             emit(["type": "note", "message": "Saved to \(dest.path)"])
         } catch {
             try? FileManager.default.removeItem(at: tmp)

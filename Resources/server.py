@@ -90,7 +90,9 @@ PDFTEXT = os.path.join(os.path.dirname(HERE), "MacOS", "pdftext")   # small PDFK
 MAX_DOC_CHARS = 2000000        # about 600 pages; a document too long for the model is searched per question
 TEXT_EXTS = {"txt", "md", "markdown", "csv", "tsv", "json", "xml", "yaml", "yml", "log", "ini", "toml", "py", "js", "ts",
              "tsx", "jsx", "swift", "java", "c", "h", "cpp", "hpp", "cs", "go", "rs", "rb", "php", "sh", "zsh", "css", "sql", "kt"}
-RICH_EXTS = {"doc", "docx", "rtf", "rtfd", "odt", "html", "htm", "webarchive", "wordml"}
+# Only kinds whose hidden text is checked before reading. (.doc, .wordml, .webarchive and .rtfd were read
+# without that check, so hidden text in them reached the model; they now get "save it as a PDF".)
+RICH_EXTS = {"docx", "rtf", "odt", "html", "htm"}
 
 
 # ------------------------------------------------------------- file safety
@@ -114,6 +116,8 @@ SANDBOX_PROFILE = """(version 1)
 (deny lsopen)
 (deny appleevent-send)
 (deny job-creation)
+(deny signal)
+(allow signal (target self))
 (deny file-write*)
 (allow file-write* (subpath (param "TMP")) (subpath (param "UTMP")) (subpath (param "UCACHE")) (subpath (param "E5CACHE")) (literal "/dev/null") (literal "/dev/dtracehelper"))
 (deny file-read*)
@@ -195,7 +199,7 @@ def run_sandboxed(cmd, tmp, timeout, max_bytes=64 << 20, extra_read=None, env=No
         # The shell and sandbox-exec exec() into the tool, so p.pid is the tool
         # itself. Watch its memory: macOS doesn't enforce memory limits, so a
         # file built to make a reader balloon is stopped here instead.
-        deadline, too_big = time.time() + timeout, False
+        deadline, too_big, ticks = time.time() + timeout, False, 0
         while True:
             try:
                 p.wait(0.5)
@@ -207,7 +211,9 @@ def run_sandboxed(cmd, tmp, timeout, max_bytes=64 << 20, extra_read=None, env=No
                 p.wait()
                 out.seek(0)
                 raise subprocess.TimeoutExpired(cmd, timeout, output=out.read(max_bytes))
-            if _rss_mb(p.pid) > limit_mb:
+            ticks += 1
+            # Each file is capped by ulimit; this caps how much many files may add up to (checked every 2 seconds).
+            if _rss_mb(p.pid) > limit_mb or (ticks % 4 == 0 and _tree_over(tmp, MAX_SCRATCH_BYTES)):
                 p.kill()
                 p.wait()
                 too_big = True
@@ -225,6 +231,24 @@ def run_sandboxed(cmd, tmp, timeout, max_bytes=64 << 20, extra_read=None, env=No
 
 
 MAX_READER_MB = 2500      # a file reader using more memory than this is stopped
+MAX_SCRATCH_BYTES = 2 << 30   # everything one sealed run may leave in its scratch folder at any moment
+
+
+def _tree_over(path, cap):
+    """True once the files under `path` add up to more than `cap` bytes (stops counting there)."""
+    total = 0
+    try:
+        for here, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += os.lstat(os.path.join(here, name)).st_size
+                except OSError:
+                    pass
+                if total > cap:
+                    return True
+    except OSError:
+        pass
+    return False
 
 
 def _rss_mb(pid):
@@ -241,6 +265,12 @@ def _rss_mb(pid):
 _INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e"
                         "\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffc\U000e0000-\U000e0fff]")
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def defuse_markers(text):
+    """Break chat-template markers (a fake system or model turn) and nothing else: for text that is
+    the user's own, such as chats coming back from a backup."""
+    return re.sub(r"<(\|[a-z_]+\|?|/?(?:start|end)_of_turn)>", "\u2039\\1>", _CONTROL.sub("", text), flags=re.I)
 
 
 def clean_untrusted(text):
@@ -593,7 +623,7 @@ def clean_settings(raw, base=None):
                 for item in val[:300]:
                     if isinstance(item, dict) and isinstance(item.get("text"), str) and item["text"].strip():
                         mid = str(item.get("id") or secrets.token_hex(6))[:24]
-                        ts = item.get("ts") if isinstance(item.get("ts"), (int, float)) else 0
+                        ts = _num(item.get("ts"))          # never NaN or infinity: the page could not read the settings back
                         out["memories"].append({"id": re.sub(r"[^a-z0-9-]", "", mid.lower()) or secrets.token_hex(6),
                                                 "text": item["text"].strip()[:MEMORY_MAX_CHARS], "ts": ts})
             continue
@@ -928,6 +958,8 @@ Q4_LOG = os.path.join(DATA_DIR, "qwen4.log")
 # (measured: 55 s -> 0.5 s for 17K tokens). Big files (~28 KB per token), so few and short-lived.
 # Private chats and one-off requests (titles, checks) are never saved.
 Q4_SLOTS = os.path.join(DATA_DIR, "qwen4-chats")
+Q4_KEY = secrets.token_hex(24)        # made new each launch: only this server may talk to the Qwen 4 engine
+Q4_AUTH = {"Content-Type": "application/json", "Authorization": "Bearer " + Q4_KEY}
 Q4_SLOTS_KEEP_SECS = 2 * 86400
 Q4_SLOTS_MAX_BYTES = 5 << 30
 Q4_SLOT_MIN_TOKENS = 2000         # shorter chats are re-read in a few seconds anyway
@@ -1027,7 +1059,7 @@ def _q4_clear_stale(exe):
 
 
 def q4_stop():
-    if q4_running():
+    if q4_running() and _q4["busy"] == 0:        # a busy engine puts the save off until it is done: don't wait for that
         q4_slot_save(timeout=30)                 # so coming back to this chat is instant
     with _q4_lock:
         p, _q4["proc"] = _q4["proc"], None
@@ -1046,8 +1078,11 @@ def q4_stop():
 
 def q4_kill_now(save=False):
     """On the way out: never leave a 12 GB engine running after this server is gone."""
-    if save and q4_running():
-        q4_slot_save(timeout=4)                  # quick try; the app is quitting
+    if save and q4_running() and _q4["busy"] == 0:
+        try:
+            q4_slot_save(timeout=1.5)            # quick try; the app is quitting and stops this server after 3 seconds
+        except Exception:
+            pass
     p = _q4["proc"]
     if p is not None and p.poll() is None:
         try:
@@ -1088,7 +1123,8 @@ def q4_start():
                "--slot-save-path", Q4_SLOTS]
         try:
             p = subprocess.Popen(cmd, cwd=Q4_DIR, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                 env={"HOME": SCRATCH_DIR, "TMPDIR": SCRATCH_DIR, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+                                 env={"HOME": SCRATCH_DIR, "TMPDIR": SCRATCH_DIR, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                                      "LLAMA_API_KEY": Q4_KEY},       # other programs and web pages get "401" from the engine
                                  start_new_session=True)
         finally:
             log.close()
@@ -1123,7 +1159,7 @@ def q4_start():
 def _q4_slot_call(action, key, timeout):
     req = urllib.request.Request("http://127.0.0.1:%d/slots/0?action=%s" % (Q4_PORT, action),
                                  data=json.dumps({"filename": key + ".bin"}).encode("utf-8"), method="POST",
-                                 headers={"Content-Type": "application/json"})
+                                 headers=dict(Q4_AUTH))
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.status == 200
 
@@ -1223,7 +1259,8 @@ def _q4_done(usage, timings, reason, t0):
     return {"model": Q4_ID, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "message": {"role": "assistant", "content": ""}, "done": True,
             "done_reason": "length" if reason == "length" else "stop",
-            "prompt_eval_count": int(t.get("prompt_n") or u.get("prompt_tokens") or 0),
+            # the whole prompt (what was kept from last turn + what was read now), so the context meter and auto-compact are right
+            "prompt_eval_count": int(u.get("prompt_tokens") or (int(t.get("cache_n") or 0) + int(t.get("prompt_n") or 0))),
             "eval_count": int(t.get("predicted_n") or u.get("completion_tokens") or 0),
             "prompt_eval_duration": int(float(t.get("prompt_ms") or 0) * 1e6),
             "eval_duration": int(float(t.get("predicted_ms") or 0) * 1e6),
@@ -1294,6 +1331,10 @@ class _RelayHandler(BaseHTTPRequestHandler):
 
     def _route(self, method):
         self.close_connection = True
+        # Only this app's server calls the relay: it never sends an Origin, and it calls 127.0.0.1 on this port.
+        # A web page in a browser (which always sends Origin on such requests, or a rebound Host) is refused.
+        if self.headers.get("Origin") is not None or (self.headers.get("Host") or "") != "127.0.0.1:%d" % self.server.server_address[1]:
+            return self._send_json(403, {"error": "forbidden"})
         try:
             raw = self._body()
         except (ValueError, OSError):
@@ -1379,10 +1420,14 @@ class _RelayHandler(BaseHTTPRequestHandler):
         except RuntimeError as exc:
             return self._send_json(500, {"error": str(exc)})
         stream = j.get("stream") is not False
+        try:
+            body = _q4_body(j, stream)
+        except (TypeError, ValueError):
+            return self._send_json(400, {"error": "Qwen 4: that request has a setting that isn't a number."})
         with _q4_busy_lock:
             _q4["busy"] += 1
         t0 = time.time()
-        body = _q4_body(j, stream)
+        sent = finished = False
         try:
             _q4_switch_slot(_q4_conv_key(body), j.get("localai_save") is True)
         except Exception:
@@ -1390,7 +1435,7 @@ class _RelayHandler(BaseHTTPRequestHandler):
         conn = http.client.HTTPConnection("127.0.0.1", Q4_PORT, timeout=900)
         try:
             conn.request("POST", "/v1/chat/completions", body=json.dumps(body).encode("utf-8"),
-                         headers={"Content-Type": "application/json"})
+                         headers=dict(Q4_AUTH))
             resp = self._wait(conn)
             if resp is None:
                 return
@@ -1413,6 +1458,7 @@ class _RelayHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
             self.end_headers()
+            sent = True
             usage = timings = reason = None
             while True:
                 line = resp.readline(1 << 20)
@@ -1423,6 +1469,7 @@ class _RelayHandler(BaseHTTPRequestHandler):
                     continue
                 data = line[5:].strip()
                 if data == b"[DONE]":
+                    finished = True
                     break
                 try:
                     d = json.loads(data.decode("utf-8"))
@@ -1437,6 +1484,7 @@ class _RelayHandler(BaseHTTPRequestHandler):
                 timings = d.get("timings") or timings
                 for ch in d.get("choices") or []:
                     reason = ch.get("finish_reason") or reason
+                    finished = finished or bool(ch.get("finish_reason"))
                     delta = ch.get("delta") or {}
                     msg = {"role": "assistant", "content": delta.get("content") or ""}
                     if delta.get("reasoning_content"):
@@ -1444,13 +1492,20 @@ class _RelayHandler(BaseHTTPRequestHandler):
                     if msg["content"] or msg.get("thinking"):
                         self.wfile.write(json.dumps({"model": Q4_ID, "message": msg, "done": False}).encode("utf-8") + b"\n")
                         self.wfile.flush()
-            self.wfile.write(json.dumps(_q4_done(usage, timings, reason, t0)).encode("utf-8") + b"\n")
+            if not finished:                            # the engine stopped mid-reply: say so instead of calling it done
+                self.wfile.write(json.dumps({"error": "Qwen 4 stopped before it finished this reply. Try again."}).encode("utf-8") + b"\n")
+            else:
+                self.wfile.write(json.dumps(_q4_done(usage, timings, reason, t0)).encode("utf-8") + b"\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass                                        # the page left: closing the engine's connection stops the reply
         except Exception as exc:
             try:
-                self._send_json(502, {"error": "Qwen 4: %s" % exc})
+                if sent:                                # the reply already started: the error goes in as its last line
+                    self.wfile.write(json.dumps({"error": "Qwen 4: %s" % exc}).encode("utf-8") + b"\n")
+                    self.wfile.flush()
+                else:
+                    self._send_json(502, {"error": "Qwen 4: %s" % exc})
             except Exception:
                 pass
         finally:
@@ -1786,7 +1841,10 @@ def pick_model(payload, settings):
 
 def upstream_error(detail):
     try:
-        return json.loads(detail).get("error") or detail
+        err = json.loads(detail).get("error")
+        if isinstance(err, dict):
+            err = err.get("message") or json.dumps(err)
+        return str(err or detail)
     except Exception:
         return detail
 
@@ -2114,7 +2172,7 @@ def thread_media(tid, strict=False, path=None):
     return found
 
 
-def media_in_use(skip_tid=None):
+def media_in_use(skip_tid=None, lenient=False):
     """Every attachment id still used by some thread other than skip_tid, or
     None if any chat file couldn't be read (then nothing may be deleted)."""
     used = set()
@@ -2126,6 +2184,8 @@ def media_in_use(skip_tid=None):
         if name.endswith(".json") and name[:-5] != skip_tid:
             found = thread_media(name[:-5], strict=True)
             if found is None:
+                if lenient:
+                    continue               # a chat file that can't be read can't be opened either
                 return None
             used.update(mid for _kind, mid in found)
     try:                                   # chats in "Recently deleted" keep their files until they are purged
@@ -2138,6 +2198,8 @@ def media_in_use(skip_tid=None):
         if name.endswith(".json"):
             found = thread_media(None, strict=True, path=os.path.join(TRASH_DIR, name))
             if found is None:
+                if lenient:
+                    continue
                 return None
             used.update(mid for _kind, mid in found)
     try:                                   # documents attached to a project
@@ -2332,6 +2394,10 @@ def private_end():
             return 0
         in_use = media_in_use()
         if in_use is None:
+            # One damaged chat file must not keep a private chat's files on disk for ever. A private chat's
+            # files are never part of a saved chat, so the damaged one can't be using them.
+            in_use = media_in_use(lenient=True)
+        if in_use is None:
             return 0                       # can't tell what is shared: try again next time
         n = 0
         for mid in ids - in_use:
@@ -2367,8 +2433,11 @@ def auto_delete():
                     continue                                # pinned chats are never auto-deleted
             except Exception:
                 continue                                    # never delete a chat we can't read
-            if not updated:
-                updated = os.path.getmtime(thread_path(tid)) * 1000
+            try:
+                touched = os.path.getmtime(thread_path(tid)) * 1000
+            except OSError:
+                continue
+            updated = max(updated or 0, touched, _num(t.get("restoredAt")))
             if updated < cutoff:
                 delete_thread(tid, by_user=False)
                 gone += 1
@@ -2388,6 +2457,7 @@ def _sweeper():
                 print("emptied %d chat(s) from Recently deleted" % n, flush=True)
             auto_backup_tick()
             update_tick()
+            q4_slots_tidy()
             if rounds % 12 == 0:
                 n = sweep_media()
                 if n:
@@ -2423,8 +2493,12 @@ def storage_report():
     out["trash"] = {"bytes": size, "count": count}
     logs = [f for f in os.listdir(DATA_DIR) if f.endswith(".log")] if os.path.isdir(DATA_DIR) else []
     old_logs = [f for f in logs if f.endswith(".prev.log")]
-    out["logs"] = {"bytes": sum(os.path.getsize(os.path.join(DATA_DIR, f)) for f in logs), "count": len(logs),
-                   "old_bytes": sum(os.path.getsize(os.path.join(DATA_DIR, f)) for f in old_logs)}
+    def _sz(f):
+        try:
+            return os.path.getsize(os.path.join(DATA_DIR, f))
+        except OSError:
+            return 0
+    out["logs"] = {"bytes": sum(_sz(f) for f in logs), "count": len(logs), "old_bytes": sum(_sz(f) for f in old_logs)}
     used = media_in_use()
     unused_b, unused_n = 0, 0
     if used is not None:
@@ -2433,9 +2507,12 @@ def storage_report():
         for folder, ext in ((AUDIO_DIR, ".wav"), (IMAGE_DIR, ".jpg"), (DOC_DIR, ".txt")):
             for name in (os.listdir(folder) if os.path.isdir(folder) else []):
                 full = os.path.join(folder, name)
-                if name.endswith(ext) and name[:-4] not in used and os.path.getmtime(full) < hour_ago:
-                    unused_n += 1
-                    unused_b += os.path.getsize(os.path.join(folder, name))
+                try:
+                    if name.endswith(ext) and MEDIA_ID.match(name[:-4]) and name[:-4] not in used and os.path.getmtime(full) < hour_ago:
+                        unused_n += 1
+                        unused_b += os.path.getsize(full)
+                except OSError:
+                    pass                    # deleted while it was being counted
     out["unused"] = {"bytes": unused_b, "count": unused_n, "known": used is not None}
     try:
         tags = ollama_json("/api/tags", timeout=5).get("models", [])
@@ -2559,6 +2636,14 @@ def make_backup(path):
                     zi.compress_type = zipfile.ZIP_STORED if name.endswith((".jpg", ".wav")) else zipfile.ZIP_DEFLATED
                     with z.open(zi, "w", force_zip64=True) as dst:
                         shutil.copyfileobj(src, dst, 1 << 20)
+    # A backup that can't be restored is worse than none: restore accepts up to 4 GB and 20,000 files.
+    with zipfile.ZipFile(path) as z:
+        entries = len(z.infolist())
+    if os.path.getsize(path) > BACKUP_MAX or entries > RESTORE_MAX_ENTRIES:
+        _rm(path)
+        raise RuntimeError("Your chats and attachments are now too much for one backup (over 4 GB or 20,000 files), and such a "
+                           "backup could not be restored. Delete old chats or attachments in Privacy & storage, then back up again.")
+
 
 
 def _read_capped(z, info, cap):
@@ -2584,18 +2669,10 @@ def _zip_dir_ok(path):
         if i < 0 or len(tail) - i < 22:
             return False
         count, cd_size = struct.unpack("<HI", tail[i + 10:i + 16])
-        if count == 0xFFFF or cd_size == 0xFFFFFFFF:            # zip64: the real numbers live in another record
-            j = tail.rfind(b"PK\x06\x07", 0, i)
-            if j < 0 or i - j < 20:
-                return False
-            (off,) = struct.unpack("<Q", tail[j + 8:j + 16])
-            if off > size - 56:
-                return False
-            fh.seek(off)
-            rec = fh.read(56)
-            if rec[:4] != b"PK\x06\x06":
-                return False
-            count, cd_size = struct.unpack("<QQ", rec[32:48])
+        # zip64 (a second table that Python's zipfile prefers whenever it is there, whatever the numbers
+        # above say): a backup from this app is under 4 GB and 20,000 entries, so it never has one.
+        if count == 0xFFFF or cd_size == 0xFFFFFFFF or (i >= 20 and tail[i - 20:i - 16] == b"PK\x06\x07"):
+            return False
     # Backup entry names are short (under 100 characters), so 300 bytes each is plenty.
     return count <= RESTORE_MAX_ENTRIES and cd_size <= RESTORE_MAX_ENTRIES * 300
 
@@ -2703,13 +2780,17 @@ def restore_backup(path):
                 t["id"] = tid
                 # A backup file can be edited by hand: break chat-template markers (fake system or model
                 # turns) in everything that is sent to a model again.
+                # (Only the markers: the full cleaner also strips emoji joiners and <s> tags, which changed real chat text.)
+                t["messages"] = [msg for msg in t["messages"] if not isinstance(msg, dict) or msg.get("role") in ("user", "assistant")]
                 for msg in t["messages"]:
                     if isinstance(msg, dict):
-                        for fk in ("content", "thinking", "draft"):
+                        for fk in ("content", "thinking", "draft", "prompt"):
                             if isinstance(msg.get(fk), str):
-                                msg[fk] = clean_untrusted(msg[fk])
+                                msg[fk] = defuse_markers(msg[fk])
                 if isinstance(t.get("summary"), str):
-                    t["summary"] = clean_untrusted(t["summary"])
+                    t["summary"] = defuse_markers(t["summary"])
+                # Restored now = touched now: "Delete old chats" must not remove it again within the hour.
+                t["restoredAt"] = int(time.time() * 1000)
                 with _lock:
                     try:
                         with open(thread_path(tid)) as fh:
@@ -2737,9 +2818,32 @@ def restore_backup(path):
                     raw.pop("watch_dir", None)         # which folder is read is decided on this Mac, never by a backup file
                     raw.pop("open_at_login", None)
                     raw.pop("update_check", None)
+                    raw.pop("auto_delete_days", None)  # an old backup must never switch deleting or the lock on or off
+                    raw.pop("lock_on_open", None)
+                    raw = merge_restored_settings(raw, load_settings())
                     save_settings(raw)
                     got["settings"] = True
     return got
+
+
+def merge_restored_settings(raw, mine):
+    """Settings from a backup, joined with what is on this Mac: memories, projects and prompt
+    shortcuts made here since the backup are kept, and custom instructions already set here stay."""
+    out = dict(raw)
+    for key in ("memories", "projects", "prompts"):
+        theirs = [x for x in (raw.get(key) or []) if isinstance(x, dict)] if isinstance(raw.get(key), list) else []
+        for x in theirs:
+            for fk in ("text", "instructions"):
+                if isinstance(x.get(fk), str):
+                    x[fk] = defuse_markers(x[fk])
+        have = {x.get("id") for x in theirs} | ({x.get("name") for x in theirs} if key == "prompts" else set())
+        keep = [x for x in (mine.get(key) or []) if isinstance(x, dict) and x.get("id") not in have and (key != "prompts" or x.get("name") not in have)]
+        out[key] = keep + theirs
+    if (mine.get("system_prompt") or "").strip():
+        out.pop("system_prompt", None)
+    elif isinstance(out.get("system_prompt"), str):
+        out["system_prompt"] = defuse_markers(out["system_prompt"])
+    return out
 
 
 def media_file(kind, mid):
@@ -3391,7 +3495,11 @@ def run_code(code, stop=None, seconds=120):
         raise RuntimeError("Python isn't installed on this Mac (it comes with Apple's Command Line Tools).")
     if not _run_lock.acquire(False):
         raise RuntimeError("Another program is still running. Wait for it to finish.")
-    tmp = scratch("localai-run-")
+    try:
+        tmp = scratch("localai-run-")
+    except OSError:
+        _run_lock.release()
+        raise RuntimeError("Couldn't make a work folder for the program (is the disk full?).")
     real = os.path.realpath(tmp)
     try:
         with open(os.path.join(tmp, "main.py"), "w", encoding="utf-8") as fh:
@@ -3508,7 +3616,11 @@ def _auto_profile(tmp):
 def run_on_mac(lang, code, net, seconds, stop=None, auto=False):
     if not _exec_lock.acquire(False):
         raise RuntimeError("Another command is still running. Wait for it to finish.")
-    tmp = scratch("localai-exec-")
+    try:
+        tmp = scratch("localai-exec-")
+    except OSError:
+        _exec_lock.release()
+        raise RuntimeError("Couldn't make a work folder for the command (is the disk full?).")
     try:
         os.makedirs(WORK_DIR, exist_ok=True)
         if lang == "python":
@@ -3698,7 +3810,7 @@ def _web_get(url, limit=700000, timeout=8, total=20):
             return ""
         chunks, got = [], 0
         while got < limit and time.time() < end:          # a slow site can't hold the connection open forever
-            chunk = r.read(min(65536, limit - got))
+            chunk = r.read1(min(65536, limit - got))     # read1: returns what has arrived, so the clock above is checked
             if not chunk:
                 break
             chunks.append(chunk)
@@ -3720,7 +3832,7 @@ def _html_text(page):
     pattern-matching crawl can't stall the app), at most 400,000 characters."""
     import html as _html
     page = page[:400000]
-    low, out, i, n = page.lower(), [], 0, len(page)
+    low, out, i, n = page.translate(_ASCII_LOWER), [], 0, len(page)     # only A-Z: str.lower() can change the length ("İ")
     while i < n:
         j = page.find("<", i)
         if j < 0:
@@ -3752,6 +3864,7 @@ def _html_text(page):
 
 
 _HTML_TAG = re.compile(r"(/?)([a-z][a-z0-9]*)")
+_ASCII_LOWER = {c: c + 32 for c in range(65, 91)}
 
 
 def web_search(query):
@@ -3772,6 +3885,9 @@ def web_search(query):
         if len(results) >= 6:
             break
     if not results:
+        if re.search(r"anomaly-modal|challenge-form|bots use DuckDuckGo", page):
+            raise RuntimeError("DuckDuckGo is asking for a human check right now, so the search didn't run. "
+                               "Try again later, or turn Web off for this message.")
         raise RuntimeError("The search came back empty. Try different words.")
     box = [None] * min(WEB_PAGES, len(results))
 
@@ -3836,6 +3952,14 @@ def auto_ok(code):
     for w in words[1:]:
         if any(ch in w for ch in "*?[]"):         # a wildcard can reach the folder above (".*" matches ".."): ask first
             return False
+        if w == "-f" or w.startswith(("--file", "--files-from", "--exclude-from", "--include-from")):
+            return False                           # file -f / grep -f read names or patterns from a file: ask first
+        if not w.startswith("-"):
+            # A name that leads out of the projects folder through a link (lib -> /Library) is not "inside" it.
+            base = os.path.realpath(WORK_DIR)
+            real = os.path.realpath(os.path.join(base, w))
+            if real != base and not real.startswith(base + "/"):
+                return False
         if w.startswith(("/", "~")) or ".." in w.split("/") or "=/" in w or "=~" in w or (w.startswith("-") and ("/" in w or "~" in w)):
             return False
     return True
@@ -4369,7 +4493,8 @@ def _engine_install():
         shutil.rmtree(final, ignore_errors=True)
         os.rename(new, final)
         atomic_write(os.path.join(ENGINE_DIR, "current.json"), {"version": info["version"]})
-        engine_tidy()
+        if engine_running():                      # no answer = can't tell which folder is in use: the later tidy does it
+            engine_tidy()
         job.update(state="ready", version=info["version"], error="")
     except Exception as exc:
         job.update(state="error", error=friendly_error(exc) if not isinstance(exc, RuntimeError) else str(exc))
@@ -4643,7 +4768,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if n < 0:
+        if n < 0 or self.headers.get("Transfer-Encoding"):      # chunked bodies are never sent by the app and are not read
             self._json(400, {"error": "bad Content-Length"})
             return None
         return n
@@ -5684,6 +5809,8 @@ class Handler(BaseHTTPRequestHandler):
             if not messages:
                 return self._json(400, {"error": "messages required"})
             mid = pick_model(payload, settings)
+            if _transcribe_lock.locked() and mid != ear_model():
+                return self._json(503, {"error": "A long recording is being written out. Send this again when it has finished."})
             think = payload.get("think", settings["think"]) is True
             messages = [dict(m) for m in messages]
             if messages[0].get("role") == "system":
@@ -5812,7 +5939,7 @@ def _watch_parent():
     start = os.getppid()
     while True:
         time.sleep(2)
-        if os.getppid() != start:
+        if os.getppid() != start or os.getppid() == 1:      # 1 = the app was already gone when this started
             q4_kill_now()
             os._exit(0)
 
