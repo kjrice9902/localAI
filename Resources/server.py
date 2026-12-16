@@ -3890,12 +3890,18 @@ def set_brave_key(key):
     return True
 
 
+class _NoKeyRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect from the search API: following one would send the key to that address."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
 def _search_brave_api(query, key):
     """Brave's official Web Search API. Returns up to 6 results."""
     import html as _html
     req = urllib.request.Request(BRAVE_API + "?" + urllib.parse.urlencode({"q": query, "count": 8, "safesearch": "moderate"}),
                                  headers={"Accept": "application/json", "X-Subscription-Token": key, "User-Agent": "LocalAI"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoKeyRedirect)
     try:
         with opener.open(req, timeout=12) as r:
             data = json.loads(r.read(4 << 20).decode("utf-8"))
