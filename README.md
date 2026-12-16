@@ -165,6 +165,14 @@ cp setup/tts/{SHA256SUMS,REVISION} "$T/"
 Each piece of text is spoken by a short sealed-off run (no internet, reads only that folder).
 Pick the voice and speed in **Settings → Voice & shortcuts**.
 
+## 7. Web search key (optional)
+
+Web search uses **Brave Search's official API** with your own key (DuckDuckGo's page now
+blocks apps with a human check). Make a free account at brave.com/search/api, create a key, and
+paste it in **Settings → Chat → Web search key**. The key is kept in
+`LocalAI/brave-search.key` (only your user can read it), is never sent back to the page, and
+isn't part of backups. Only your search words go to Brave. Without a key, the app tries DuckDuckGo.
+
 ## Your own files: chats, settings, pictures
 
 Everything the app creates is stored on your Mac, never in this repo:
@@ -180,6 +188,7 @@ Everything the app creates is stored on your Mac, never in this repo:
   imagegen/         picture models + their Python (step 4)
   pyenv/            code sandbox libraries (step 5)
   tts/              the natural read-aloud voice (step 6)
+  brave-search.key  your Brave Search key, if you added one (step 7)
   qwen4-chats/      saved Qwen 4 chat states (kept 2 days, never private chats)
   watch/            cleaned text of the documents in your watched folder (rebuilt from the folder)
   engine/           a newer model engine, if you installed one from Settings > Updates

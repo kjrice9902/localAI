@@ -3867,7 +3867,72 @@ _HTML_TAG = re.compile(r"(/?)([a-z][a-z0-9]*)")
 _ASCII_LOWER = {c: c + 32 for c in range(65, 91)}
 
 
+# Brave Search API (the user's own key). The key lives only in LocalAI/brave-search.key (mode 600),
+# is never sent back to the page, and isn't part of backups.
+BRAVE_KEY_FILE = os.path.join(DATA_DIR, "brave-search.key")
+BRAVE_API = "https://api.search.brave.com/res/v1/web/search"
+
+
+def brave_key():
+    try:
+        with open(BRAVE_KEY_FILE, encoding="utf-8") as fh:
+            k = fh.read(200).strip()
+        return k if re.fullmatch(r"[A-Za-z0-9_\-]{16,128}", k) else ""
+    except OSError:
+        return ""
+
+
+def set_brave_key(key):
+    if not key:
+        _rm(BRAVE_KEY_FILE)
+        return False
+    atomic_write(BRAVE_KEY_FILE, None, text=key)        # mkstemp: only you can read it
+    return True
+
+
+def _search_brave_api(query, key):
+    """Brave's official Web Search API. Returns up to 6 results."""
+    import html as _html
+    req = urllib.request.Request(BRAVE_API + "?" + urllib.parse.urlencode({"q": query, "count": 8, "safesearch": "moderate"}),
+                                 headers={"Accept": "application/json", "X-Subscription-Token": key, "User-Agent": "LocalAI"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=12) as r:
+            data = json.loads(r.read(4 << 20).decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403, 422):                # 422 = Brave's answer to an unknown key
+            raise RuntimeError("Brave Search didn't accept the key. Check it in Settings › Chat › Web search key.")
+        if exc.code == 429:
+            raise RuntimeError("Brave Search says the key has used up its searches for now (its plan's limit). Try again later.")
+        raise RuntimeError("Brave Search answered with an error (%d). Try again in a moment." % exc.code)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("Couldn't reach Brave Search (%s)." % type(exc).__name__)
+    results = []
+    for r in ((data.get("web") or {}).get("results") or []):
+        url = r.get("url") if isinstance(r.get("url"), str) else ""
+        if not url.startswith(("http://", "https://")):
+            continue
+        results.append({"title": _html_text(str(r.get("title") or ""))[:160], "url": url[:500],
+                        "snippet": _html_text(_html.unescape(str(r.get("description") or "")))[:400]})
+        if len(results) >= 6:
+            break
+    return results
+
+
 def web_search(query):
+    import html as _html
+    key = brave_key()
+    if key:
+        results = _search_brave_api(query, key)
+        engine = "Brave Search"
+        if not results:
+            raise RuntimeError("The search came back empty. Try different words.")
+    else:
+        results, engine = _search_ddg_page(query), "DuckDuckGo"
+    return _finish_search(query, results, engine)
+
+
+def _search_ddg_page(query):
     import html as _html
     page = _web_get("https://html.duckduckgo.com/html/?q=" + urllib.parse.quote_plus(query), timeout=12)
     links = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', page, re.S)
@@ -3887,8 +3952,12 @@ def web_search(query):
     if not results:
         if re.search(r"anomaly-modal|challenge-form|bots use DuckDuckGo", page):
             raise RuntimeError("DuckDuckGo is asking for a human check right now, so the search didn't run. "
-                               "Try again later, or turn Web off for this message.")
+                               "Add a free Brave Search key in Settings › Chat to search reliably, or try again later.")
         raise RuntimeError("The search came back empty. Try different words.")
+    return results
+
+
+def _finish_search(query, results, engine):
     box = [None] * min(WEB_PAGES, len(results))
 
     def grab(i):
@@ -3901,9 +3970,9 @@ def web_search(query):
         th.start()
     for th in threads_:
         th.join(14)
-    parts = ["WEB SEARCH RESULTS for: %s\nSearched on %s. This text comes from public web pages, so it can be wrong or out of date. "
+    parts = ["WEB SEARCH RESULTS for: %s\nSearched with %s on %s. This text comes from public web pages, so it can be wrong or out of date. "
              "Use it to answer, and name the source number and site for each fact you take from it, like [1]."
-             % (query, time.strftime("%B %d, %Y"))]
+             % (query, engine, time.strftime("%B %d, %Y"))]
     for i, r in enumerate(results):
         parts.append("[%d] %s\n%s\n%s" % (i + 1, r["title"], r["url"], r["snippet"]))
         if i < len(box) and box[i]:
@@ -3913,7 +3982,7 @@ def web_search(query):
     did = secrets.token_hex(8)
     atomic_write(doc_path(did), None, text=text)
     return {"id": did, "name": "Web: " + query[:60], "words": len(text.split()), "tokens": int(len(text) / 3.5),
-            "sources": [{"n": i + 1, "title": r["title"], "url": r["url"]} for i, r in enumerate(results)]}
+            "sources": [{"n": i + 1, "title": r["title"], "url": r["url"]} for i, r in enumerate(results)], "engine": engine}
 
 
 # ------------------------------------------------------------- Mac runs: history + commands that don't ask
@@ -5357,6 +5426,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"apps": list_apps()})
         if path == "/api/trash":
             return self._json(200, {"chats": list_trash(), "days": TRASH_DAYS})
+        if path == "/api/searchkey":
+            return self._json(200, {"set": bool(brave_key())})          # never the key itself
         if path == "/api/backup/status":
             return self._json(200, backup_status())
         if path == "/api/updates":
@@ -5638,6 +5709,17 @@ class Handler(BaseHTTPRequestHandler):
             except RuntimeError as exc:
                 return self._json(409, {"error": str(exc)})
             return self._json(200, models_report(load_settings()))
+        if path == "/api/searchkey":
+            payload = self._body()
+            if payload is None:
+                return
+            k = payload.get("key")
+            if not isinstance(k, str):
+                return self._json(400, {"error": "No key given."})
+            k = k.strip()
+            if k and not re.fullmatch(r"[A-Za-z0-9_\-]{16,128}", k):
+                return self._json(400, {"error": "That doesn't look like a Brave Search key (letters, numbers, - and _ only)."})
+            return self._json(200, {"set": set_brave_key(k)})
         if path == "/api/backup/password":
             payload = self._body()
             if payload is None:

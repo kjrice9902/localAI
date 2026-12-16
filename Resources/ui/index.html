@@ -514,6 +514,9 @@ details.think .tbody { padding: 0 14px 12px; font-size: .84em; color: var(--mute
 .feat-item small { color: var(--muted); font-size: 12px; }
 .feat-go { flex: none; }
 .feat-none { color: var(--muted); }
+.sk-row { display: flex; gap: 8px; margin: 8px 0 4px; }
+.sk-in { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border2); background: var(--bg2); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+.sk-state { color: var(--muted); font-size: 12px; }
 .trash-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 0 10px; color: var(--muted); font-size: 13px; }
 .close-x { position: absolute; top: 14px; right: 14px; }
 .row { display: flex; align-items: center; gap: 20px; padding: 15px 0; border-top: 1px solid var(--border); }
@@ -2787,6 +2790,7 @@ var SECTIONS = [
     { k: "code_font_size", type: "range", label: "Code font size", desc: "Text size inside code blocks.", min: 10, max: 24, step: 1, fmt: function (v) { return v + " px"; } }
   ] },
   { id: "chat", group: "Chatting", label: "Chat", lead: "How conversations look and how you send messages.", items: [
+    { type: "searchkey" },
     { k: "style", type: "seg", label: "Answer style", desc: "How the models write their answers in every chat.", opts: [["normal", "Normal"], ["short", "Short"], ["detailed", "Detailed"], ["blunt", "Blunt"]] },
     { k: "density", type: "seg", label: "Transcript view", desc: "Compact fits more on screen.", opts: [["compact", "Compact"], ["comfortable", "Comfortable"]] },
     { k: "send_key", type: "seg", label: "Send with", opts: [["enter", "Enter"], ["cmd-enter", "⌘ Enter"]] },
@@ -2894,6 +2898,7 @@ function renderSection() {
     if (it.type === "watch") { body.appendChild(watchSection()); return; }
     if (it.type === "updates") { body.appendChild(updatesSection()); return; }
     if (it.type === "trash") { body.appendChild(trashSection()); return; }
+    if (it.type === "searchkey") { body.appendChild(searchKeySection()); return; }
     if (it.type === "storage") { body.appendChild(storageSection()); return; }
     if (it.type === "about") {
       row.className = "kv";
@@ -4184,6 +4189,24 @@ function backupSection() {
   return sec;
 }
 /* ---------- recently deleted ---------- */
+/* ---------- web search key (Brave Search API). The key goes to the server once and never comes back. ---------- */
+function searchKeySection() {
+  var sec = document.createElement("div"); sec.className = "row stack";
+  sec.innerHTML = '<div class="lbl"><b>Web search key</b><small>Web search uses Brave Search with your own free key (DuckDuckGo keeps blocking apps). Get one at brave.com/search/api, then paste it here. It stays on this Mac and isn\u2019t in backups. Your search words go to Brave; nothing else does.</small></div>' +
+    '<div class="sk-row"><input type="password" class="sk-in" placeholder="Paste your Brave Search key" autocomplete="off" spellcheck="false"><button class="btn primary sk-save">Save</button><button class="btn danger sk-del" hidden>Remove key</button></div><small class="sk-state"></small>';
+  var inp = sec.querySelector(".sk-in"), st = sec.querySelector(".sk-state"), del = sec.querySelector(".sk-del");
+  function show(on) { st.textContent = on ? "A key is saved. Web search uses Brave Search." : "No key: web search tries DuckDuckGo, which often blocks apps."; del.hidden = !on; }
+  api("GET", "/api/searchkey").then(function (j) { show(!!j.set); }).catch(function () { st.textContent = ""; });
+  sec.querySelector(".sk-save").onclick = function () {
+    var k = inp.value.trim(); if (!k) return toast("Paste the key first", "err");
+    api("POST", "/api/searchkey", { key: k }).then(function (j) { inp.value = ""; show(!!j.set); toast("Key saved. Web search now uses Brave Search."); }).catch(function (e) { toast(e.message, "err"); });
+  };
+  del.onclick = function () {
+    if (!del.dataset.sure) { del.dataset.sure = 1; del.textContent = "Click again to remove"; return; }
+    api("POST", "/api/searchkey", { key: "" }).then(function () { delete del.dataset.sure; del.textContent = "Remove key"; show(false); toast("Key removed"); }).catch(function (e) { toast(e.message, "err"); });
+  };
+  return sec;
+}
 function trashSection() {
   var sec = document.createElement("div"); sec.className = "row stack";
   sec.innerHTML = '<div class="lbl"><b>Recently deleted</b><small>A chat you delete waits here for 30 days, then it is erased for good with its attachments. Chats removed by “Delete old chats” above skip this and are erased at once.</small></div><div class="apps-list"></div>';
